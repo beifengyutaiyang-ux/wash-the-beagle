@@ -60,9 +60,9 @@ export function createUI({ state, STEP_NAMES, getStepProgress, getZoneWetAvg, on
 
   function hideLoading() { document.getElementById('loading').classList.add('hide');}
   function showLoadingError(title, sub) {
-    const spin = document.querySelector('#loading.spinner');
+    const spin = document.querySelector('#loading .spinner');
     if (spin) spin.style.display = 'none';
-    const t1 = document.querySelector('#loading.t1');
+    const t1 = document.querySelector('#loading .t1');
     if (t1) t1.textContent = title;
     document.getElementById('loading-sub').textContent = sub;
   }

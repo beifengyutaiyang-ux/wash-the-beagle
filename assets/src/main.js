@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import { createScene } from './scene.js';
 import { createFur, FUR_LEN_DRY, FUR_LEN_WET } from './fur.js';
 import { createDirt } from './dirt.js';
-import { createWetness, WET_HALF, ZONE_WET_DONE } from './wetness.js';
+import { createWetness, WET_HALF, ZONE_WET_DONE, ZONE_NEED } from './wetness.js';
 import { createTools } from './tools.js';
 import { createModel, EYES, EYE_R, EYE_SINK } from './model.js';
 import { createGaze } from './gaze.js';
