@@ -21,6 +21,27 @@
         }
       }
     </script>
+    <!-- 加载提速：模型和全部模块在解析 HTML 时就并行开始下载，不再等
+         main.js → 各模块 → three 一层层串行发现，也不用等脚本全部跑完才
+         去拉 GLB。crossorigin 让 preload 与 GLTFLoader 的 fetch 命中同一份缓存。 -->
+    <link rel="preload" href="./assets/beagle.glb" as="fetch" crossorigin />
+    <link rel="modulepreload" href="./assets/vendor/three.module.js" />
+    <link rel="modulepreload" href="./assets/vendor/addons/loaders/GLTFLoader.js" />
+    <link rel="modulepreload" href="./assets/vendor/addons/utils/BufferGeometryUtils.js" />
+    <link rel="modulepreload" href="./assets/vendor/addons/controls/OrbitControls.js" />
+    <link rel="modulepreload" href="./assets/src/main.js" />
+    <link rel="modulepreload" href="./assets/src/scene.js" />
+    <link rel="modulepreload" href="./assets/src/model.js" />
+    <link rel="modulepreload" href="./assets/src/fur.js" />
+    <link rel="modulepreload" href="./assets/src/grid.js" />
+    <link rel="modulepreload" href="./assets/src/dirt.js" />
+    <link rel="modulepreload" href="./assets/src/wetness.js" />
+    <link rel="modulepreload" href="./assets/src/tools.js" />
+    <link rel="modulepreload" href="./assets/src/input.js" />
+    <link rel="modulepreload" href="./assets/src/gaze.js" />
+    <link rel="modulepreload" href="./assets/src/actions.js" />
+    <link rel="modulepreload" href="./assets/src/ui.js" />
+    <link rel="modulepreload" href="./assets/src/audio.js" />
   </head>
   <body>
     <canvas id="scene"></canvas>

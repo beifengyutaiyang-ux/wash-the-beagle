@@ -40,9 +40,12 @@ export function createScene(canvas) {
   scene.fog = new THREE.Fog(0xcdeffb, 9, 20);
 
   const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 60);
-  // 狗稍微远一点：机位从约 4.4 拉到约 5.3，狗在画面里小一圈，
-  // 前景给小水管喷头留出位置，水柱那一段距离也看得出来
-  camera.position.set(2.55, 1.85, 4.35);
+  // 狗整体往前（+Z，朝默认镜头）挪 DOG_Z，树/长椅/路灯留在后方并再往外放：
+  // 让所有高大的景物都落在镜头环绕半径（maxDistance）之外——景物比镜头离狗更远，
+  // 就永远不会挡在镜头和狗之间，转到狗背后也不会被树挡住。
+  const DOG_Z = 1.8;
+  // 狗稍微远一点：机位约 5.1，前景给小水管喷头留出位置，水柱那一段距离也看得出来
+  camera.position.set(2.55, 1.85, 4.35 + DOG_Z);
 
   // 视角只认双指：单指完全留给洗澡操作（冲水 / 擦 / 吹 / 摸），
   // 一根手指怎么拖都不转视角；两根手指拖动才转视角、捏合缩放。
@@ -55,12 +58,12 @@ export function createScene(canvas) {
   function createControls() {
     const c = new OrbitControls(camera, canvas);
     c.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
-    c.target.set(0, 0.85, 0);
+    c.target.set(0, 0.85, DOG_Z);
     c.enableDamping = true;
     c.dampingFactor = 0.06;
     c.enablePan = false;
     c.minDistance = 1.7;
-    c.maxDistance = 7;
+    c.maxDistance = 6.2;
     c.maxPolarAngle = 1.53;
     return c;
   }
@@ -68,7 +71,9 @@ export function createScene(canvas) {
 
   scene.add(new THREE.HemisphereLight(0xeaf7ff, 0xffe3c2, 0.95));
   const sun = new THREE.DirectionalLight(0xffffff, 1.7);
-  sun.position.set(2.6, 4.6, 2.2);
+  sun.position.set(2.6, 4.6, 2.2 + DOG_Z);
+  sun.target.position.set(0, 0, DOG_Z);
+  scene.add(sun.target);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.camera.left = -2.4; sun.shadow.camera.right = 2.4;
@@ -121,7 +126,7 @@ export function createScene(canvas) {
   new THREE.MeshStandardMaterial({ color: 0x93cf72, roughness: 1 })
   );
   patch.rotation.x = -Math.PI / 2;
-  patch.position.y = 0.005;
+  patch.position.set(0, 0.005, DOG_Z);
   patch.receiveShadow = true;
   scene.add(patch);
 
@@ -151,7 +156,7 @@ export function createScene(canvas) {
       g.position.set(tx, 0, tz);
       parkProps.add(g);
     }
-    makeTree(-3.6, -2.6, 1.25); makeTree(4.4, -3.4, 1.5); makeTree(-5.2, 0.8, 1.0);
+    makeTree(-4.6, -4.4, 1.25); makeTree(5.0, -4.0, 1.5); makeTree(-7.2, 1.2, 1.0);
     // 灌木
     [[-2.5, -3.1, 0.42], [2.6, -3.6, 0.5], [5.4, -0.6, 0.38], [-4.4, -1.2, 0.34]].forEach(([bx, bz, r]) => {
       const b = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), leafMat2);
@@ -164,7 +169,7 @@ export function createScene(canvas) {
     for (let i = 0; i < 42; i++) {
       const a = Math.random() * Math.PI * 2;
       const rr = 2.0 + Math.random() * 3.6;
-      const fx = Math.cos(a) * rr, fz = Math.sin(a) * rr - 0.6;
+      const fx = Math.cos(a) * rr, fz = Math.sin(a) * rr - 0.6 + DOG_Z;
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.11, 5), stemMat);
       stem.position.set(fx, 0.055, fz);
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8),
@@ -186,7 +191,7 @@ export function createScene(canvas) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.46, 0.42), ironMat);
       leg.position.set(lx, 0.23, -0.05); bench.add(leg);
     });
-    bench.position.set(-3.1, 0, -3.4); bench.rotation.y = 0.5;
+    bench.position.set(-3.8, 0, -4.4); bench.rotation.y = 0.5;
     parkProps.add(bench);
     // 路灯
     const lamp = new THREE.Group();
@@ -196,7 +201,7 @@ export function createScene(canvas) {
     new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0xffdf8a, emissiveIntensity: 0.55, roughness: 0.4 }));
     bulb.position.y = 2.36;
     lamp.add(pole, bulb);
-    lamp.position.set(3.1, 0, -2.9);
+    lamp.position.set(3.8, 0, -4.2);
     parkProps.add(lamp);
     // 背景白色小栅栏
     const fenceMat = new THREE.MeshStandardMaterial({ color: 0xf4f7f2, roughness: 0.8 });
@@ -211,16 +216,16 @@ export function createScene(canvas) {
     // 皮球 + 飞盘 + 石头：狗狗公园的日常
     const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 12),
     new THREE.MeshStandardMaterial({ color: 0xff5a4d, roughness: 0.45 }));
-    ball.position.set(1.75, 0.11, 1.55); ball.castShadow = true;
+    ball.position.set(1.75, 0.11, 1.55 + DOG_Z); ball.castShadow = true;
     parkProps.add(ball);
     const frisbee = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.025, 20),
     new THREE.MeshStandardMaterial({ color: 0xffa726, roughness: 0.5 }));
-    frisbee.position.set(-1.8, 0.02, 1.35); frisbee.rotation.z = 0.06;
+    frisbee.position.set(-1.8, 0.02, 1.35 + DOG_Z); frisbee.rotation.z = 0.06;
     parkProps.add(frisbee);
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x9aa5a8, roughness: 1 });
     [[-2.2, 1.9, 0.13], [2.5, 2.2, 0.09], [-3.4, 1.4, 0.07]].forEach(([rx, rz, r]) => {
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), rockMat);
-      rock.position.set(rx, r * 0.55, rz); rock.rotation.set(rx, rz, rx * 2);
+      rock.position.set(rx, r * 0.55, rz + DOG_Z); rock.rotation.set(rx, rz, rx * 2);
       parkProps.add(rock);
     });
     // 云：几团扁白球挂在天上，慢慢飘（在主循环里动）
@@ -243,7 +248,7 @@ export function createScene(canvas) {
   const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xfffbe8, transparent: true, opacity: 0.75 });
   [[-1.15, 0.5, 0.75, 0.02], [1.2, 0.7, 0.55, 0.016], [-0.9, 0.4, -0.95, 0.018], [1.05, 0.9, -0.8, 0.022], [0.25, 0.6, 1.25, 0.015], [-0.4, 1.0, 0.3, 0.014]].forEach(([bx, by, bz, br], i) => {
     const b = new THREE.Mesh(new THREE.SphereGeometry(br, 8, 8), bubbleMat);
-    b.position.set(bx, by, bz);
+    b.position.set(bx, by, bz + DOG_Z);
     b.userData.baseY = by;
     b.userData.phase = i * 1.7;
     scene.add(b); bubbles.push(b);
@@ -303,7 +308,7 @@ export function createScene(canvas) {
 
   return {
     renderer, scene, camera, sun, parkProps, bubbles,
-    PLATFORM_TOP, SHELL_COUNT, isSoftwareGL,
+    PLATFORM_TOP, SHELL_COUNT, isSoftwareGL, DOG_Z,
     createControls, resetControls, updateAmbient, adaptQuality, resize,
     get controls() { return controls;},
     get maxAnisotropy() { return maxAnisotropyValue;},

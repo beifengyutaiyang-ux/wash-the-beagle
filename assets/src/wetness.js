@@ -12,7 +12,7 @@
 // refresh() 上传纹理 + 重算统计，返回全身平均湿度
 // wet / zoneWetAvg / zonesDone(step) / stepFrac(step, gateAvg, startAvg)
 import * as THREE from 'three';
-import { VoxelGrid, zoneOf } from './grid.js';
+import { VoxelGrid, zoneOf, byteOf } from './grid.js';
 
 export const WET_HALF = 0.48; // 毛巾能擦到的下限：半干
 export const ZONE_WET_DONE = { 2: 0.62, 3: 0.16}; // 某个面算擦好 / 吹好的平均湿度上限（变绿线）
@@ -22,13 +22,47 @@ export function createWetness() {
   let grid = null;
   let furVertIndices = [];
   let furPositions = null;
+  let surfaceIndices = null;
   let wet = 0; // 全身平均湿度 0 干爽 ~ 1 湿透
   const zoneWetAvg = { front: 0, right: 0, back: 0, left: 0};
 
-  function init(bounds, vertIndices, positions) {
+  function init(bounds, vertIndices, positions, surfIndices = null) {
     grid = new VoxelGrid(bounds);
     furVertIndices = vertIndices;
     furPositions = positions;
+    surfaceIndices = surfIndices;
+  }
+
+  function sampleLocal(px, py, pz) {
+    return grid ? grid.sample(px, py, pz) : 0;
+  }
+
+  // 自然风干（第 3 步吹干过程中即使不吹也会随时间缓慢风干）：只遍历贴皮体素，极轻量
+  function evaporate(amount) {
+    if (!grid || amount <= 0) return;
+    const dataF = grid.dataF, dataB = grid.dataB;
+    let touched = false;
+    if (surfaceIndices) {
+      for (let m = 0; m < surfaceIndices.length; m++) {
+        const idx = surfaceIndices[m];
+        const before = dataF[idx];
+        if (before <= 0) continue;
+        const nv = before > amount ? before - amount : 0;
+        dataF[idx] = nv;
+        dataB[idx] = byteOf(nv);
+        touched = true;
+      }
+    } else {
+      for (let idx = 0; idx < dataF.length; idx++) {
+        const before = dataF[idx];
+        if (before <= 0) continue;
+        const nv = before > amount ? before - amount : 0;
+        dataF[idx] = nv;
+        dataB[idx] = byteOf(nv);
+        touched = true;
+      }
+    }
+    if (touched) grid.dirty = true;
   }
 
   // 重新统计全身平均湿度与四个面各自的平均湿度（和清洁度同一套采样点）
@@ -101,7 +135,7 @@ export function createWetness() {
   }
 
   return {
-    init, fill, refresh, modifyAt, zonesDone, stepFrac,
+    init, fill, refresh, modifyAt, evaporate, sampleLocal, zonesDone, stepFrac,
     get grid() { return grid;},
     get dirty() { return!!(grid && grid.dirty);},
     get wet() { return wet;},

@@ -185,6 +185,65 @@ export function boundsFromGeometry(geometry) {
   };
 }
 
+// 表面体素掩码（加载提速用）：96^3≈88 万体素里真正会被采样的只有贴着狗皮
+// 那一层（着色器和统计都只在绑定姿态表面 vLocalPos 处采样）。把每个三角形
+// 按体素尺寸细分撒点标记，再整体膨胀 1 格（覆盖 LinearFilter 用到的 8 邻域），
+// 污渍噪声只在掩码内计算——原来加载时要对全部 88 万体素各算约 10 次值噪声
+// （约 7000 万次 sin），手机上要卡好几秒，是加载慢的主因。
+export function buildSurfaceMask(geometry, bounds, res = GRID_RES) {
+  const R = res, min = bounds.min, size = bounds.size;
+  const mark = new Uint8Array(R * R * R);
+  const pos = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  const vx = size.x / R, vy = size.y / R, vz = size.z / R;
+  const minVox = Math.min(vx, vy, vz);
+  const put = (x, y, z) => {
+    const ix = Math.min(R - 1, Math.max(0, Math.floor((x - min.x) / vx)));
+    const iy = Math.min(R - 1, Math.max(0, Math.floor((y - min.y) / vy)));
+    const iz = Math.min(R - 1, Math.max(0, Math.floor((z - min.z) / vz)));
+    mark[ix + R * (iy + R * iz)] = 1;
+  };
+  const triCount = index ? index.count / 3 : pos.count / 3;
+  for (let t = 0; t < triCount; t++) {
+    const a = index ? index.getX(t * 3) : t * 3;
+    const b = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const c = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a);
+    const bx = pos.getX(b), by = pos.getY(b), bz = pos.getZ(b);
+    const cx = pos.getX(c), cy = pos.getY(c), cz = pos.getZ(c);
+    const e = Math.max(
+      Math.hypot(bx - ax, by - ay, bz - az),
+      Math.hypot(cx - bx, cy - by, cz - bz),
+      Math.hypot(ax - cx, ay - cy, az - cz));
+    const n = Math.min(24, Math.max(1, Math.ceil(e / (0.8 * minVox))));
+    for (let i = 0; i <= n; i++) {
+      for (let j = 0; j <= n - i; j++) {
+        const u = i / n, v = j / n, w = 1 - u - v;
+        put(ax * w + bx * u + cx * v, ay * w + by * u + cy * v, az * w + bz * u + cz * v);
+      }
+    }
+  }
+  // 三个方向各膨胀 1 格（可分离膨胀 = 3×3×3 立方体膨胀）
+  const tmp = new Uint8Array(mark.length);
+  const dilate = (src, dst, stride, axisLen, coordOf) => {
+    for (let i = 0; i < src.length; i++) {
+      if (src[i]) { dst[i] = 1; continue; }
+      const c = coordOf(i);
+      dst[i] = (c > 0 && src[i - stride]) || (c < axisLen - 1 && src[i + stride]) ? 1 : 0;
+    }
+  };
+  dilate(mark, tmp, 1, R, (i) => i % R);
+  dilate(tmp, mark, R, R, (i) => ((i / R) | 0) % R);
+  dilate(mark, tmp, R * R, R, (i) => (i / (R * R)) | 0);
+  // 额外打包非零表面体素的一维下标表（约占总体的 8%），供污渍生成和吹干自然风干快速遍历
+  let activeCount = 0;
+  for (let i = 0; i < tmp.length; i++) if (tmp[i]) activeCount++;
+  const indices = new Int32Array(activeCount);
+  let ptr = 0;
+  for (let i = 0; i < tmp.length; i++) if (tmp[i]) indices[ptr++] = i;
+  return { mask: tmp, indices };
+}
+
 // ---- 命中点 → 绑定姿态本地坐标（污渍 / 湿度网格的坐标系） ----
 // 【躺姿下肚子 / 腿上污渍怎么冲都冲不掉的根因】射线命中的是蒙皮
 // 变形后的表面：SkinnedMesh 的 raycast 用 getVertexPosition（已算

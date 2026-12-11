@@ -89,22 +89,97 @@ export function createTools(scene, platformTop) {
   towelGroup.visible = false;
   scene.add(towelGroup);
 
-  // 水柱：圆柱连接喷嘴与命中点，喷水时才显示；喷头小、水柱也细，
-  // 但喷头和狗之间留了约 0.5 的一段距离，细水柱全程看得清落点
-  const jetMesh = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.014, 0.007, 1, 10, 1, true),
-  new THREE.MeshBasicMaterial({ color: 0x8fd4ff, transparent: true, opacity: 0.85, depthWrite: false })
-  );
+  // 水柱：GPU 抛物线 + 表面微不规则波动的柔和真实水流（0 CPU 顶点更新开销）。
+  // 几何体是 y∈[0,1] 的单位开底细圆管（12×26 段，仅 624 个三角形），
+  // 顶点着色器按二次贝塞尔抛物线（uFrom -> uCtrl -> uTo）弯曲成自然下坠弧线，
+  // 并叠加多频行波与轻微水柱摇曳，片元着色器做半透明水纹拉丝与边缘水光。
+  const jetUniforms = {
+    uFrom: { value: new THREE.Vector3() },
+    uCtrl: { value: new THREE.Vector3() },
+    uTo: { value: new THREE.Vector3() },
+    uTime: { value: 0 },
+  };
+  const jetGeo = new THREE.CylinderGeometry(1, 1, 1, 12, 26, true);
+  jetGeo.translate(0, 0.5, 0); // position.y 直接对应水流进度 u ∈ [0, 1]
+  const jetMat = new THREE.ShaderMaterial({
+    uniforms: jetUniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      uniform vec3 uFrom;
+      uniform vec3 uCtrl;
+      uniform vec3 uTo;
+      uniform float uTime;
+      varying float vU;
+      varying float vAng;
+      varying float vRim;
+      void main() {
+        float u = clamp(position.y, 0.0, 1.0);
+        float ang = atan(position.z, position.x);
+        vU = u;
+        vAng = ang;
+        float om = 1.0 - u;
+        // 二次贝塞尔抛物线中心轴 + 柔和自然抖动
+        vec3 center = om * om * uFrom + 2.0 * om * u * uCtrl + u * u * uTo;
+        vec3 tang = normalize(2.0 * om * (uCtrl - uFrom) + 2.0 * u * (uTo - uCtrl) + vec3(0.0, 1e-5, 0.0));
+        vec3 upRef = abs(tang.y) > 0.94 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        vec3 right = normalize(cross(tang, upRef));
+        vec3 up2 = normalize(cross(right, tang));
+        float env = u * om * 4.0;
+        center += (right * sin(u * 9.0 - uTime * 10.5) + up2 * cos(u * 7.5 - uTime * 9.0)) * (0.007 * env);
+        // 管口紧实、越往前越松散微扩，表面叠加不规则水波起伏
+        float baseR = mix(0.015, 0.027, pow(u, 0.78));
+        float wave = 1.0
+          + 0.15 * sin(u * 17.0 - uTime * 13.0 + ang * 2.0)
+          + 0.09 * sin(u * 31.0 - uTime * 18.0 - ang * 3.0)
+          + 0.06 * sin(u * 10.0 - uTime * 8.5);
+        float r = baseR * wave;
+        vec3 radial = right * position.x + up2 * position.z;
+        vec3 worldPos = center + radial * r;
+        vec3 viewDir = normalize(cameraPosition - worldPos);
+        vRim = abs(dot(normalize(radial), viewDir));
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying float vU;
+      varying float vAng;
+      varying float vRim;
+      void main() {
+        // 流动水丝纹理 + 菲涅尔边缘透亮白光
+        float streak1 = sin(vU * 24.0 - uTime * 15.5 + sin(vAng * 3.0 + vU * 7.0) * 1.4);
+        float streak2 = sin(vU * 41.0 - uTime * 21.0 - vAng * 2.0);
+        float foam = smoothstep(0.25, 0.95, 0.6 * streak1 + 0.4 * streak2);
+        float edge = pow(1.0 - clamp(vRim, 0.0, 1.0), 1.7);
+        vec3 waterCore = vec3(0.46, 0.79, 0.99);
+        vec3 waterHi = vec3(0.94, 0.99, 1.0);
+        vec3 col = mix(waterCore, waterHi, clamp(edge * 0.65 + foam * 0.45, 0.0, 1.0));
+        // 管口饱满、落点处轻微散开淡出接水花粒子
+        float endFade = 1.0 - 0.36 * smoothstep(0.86, 1.0, vU);
+        float alpha = (0.58 + 0.28 * edge + 0.14 * foam) * endFade;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const jetMesh = new THREE.Mesh(jetGeo, jetMat);
+  jetMesh.frustumCulled = false;
   jetMesh.visible = false;
   scene.add(jetMesh);
-  const _jetUp = new THREE.Vector3(0, 1, 0);
-  const _jetDir = new THREE.Vector3();
+  const _jetCtrl = new THREE.Vector3();
+  const hoseHitNormal = new THREE.Vector3(0, 1, 0);
+  function computeArcCtrl(from, to, out) {
+    const dist = from.distanceTo(to);
+    // 缓和水流的自然抛物线拱高：距离越远弧度越明显，像真实软管出水初速不高时的抛物线
+    const lift = THREE.MathUtils.clamp(dist * 0.145, 0.06, 0.30);
+    return out.copy(from).add(to).multiplyScalar(0.5).setY((from.y + to.y) * 0.5 + lift * 2.0);
+  }
   function aimJet(from, to) {
-    _jetDir.copy(to).sub(from);
-    const len = Math.max(_jetDir.length(), 0.001);
-    jetMesh.position.copy(from).addScaledVector(_jetDir, 0.5);
-    jetMesh.scale.set(1, len, 1);
-    jetMesh.quaternion.setFromUnitVectors(_jetUp, _jetDir.normalize());
+    computeArcCtrl(from, to, _jetCtrl);
+    jetUniforms.uFrom.value.copy(from);
+    jetUniforms.uCtrl.value.copy(_jetCtrl);
+    jetUniforms.uTo.value.copy(to);
   }
 
   // 落点准星圈（海豹图里水柱落点处那个白圈）：贴在命中点上、沿法线朝外，
@@ -198,21 +273,26 @@ export function createTools(scene, platformTop) {
     let pushDirWorld = null;
     let pushDirLocal = null;
     if (step === 1) {
-      // 水管基座不动（在主循环里摆到前景），只有管口枢轴转角度对准落点：
-      // 玩家拖到哪儿，水柱落点就到哪儿，管口角度跟着变
+      // 水管基座不动（在主循环里摆到前景），管口枢轴对准抛物线起射切线方向（_jetCtrl），
+      // 让弧形水柱顺着喷口轴线自然涌出，不折角
       hoseAim.copy(pW);
-      hosePivot.lookAt(pW);
+      gunGroup.updateWorldMatrix(true, true);
+      const tipW0 = gunTip.getWorldPosition(_v3);
+      computeArcCtrl(tipW0, pW, _jetCtrl);
+      hosePivot.lookAt(_jetCtrl);
       gunGroup.updateWorldMatrix(true, true);
       const tipW = gunTip.getWorldPosition(_v3);
-      const flowW = _v4.copy(pW).sub(tipW).normalize();
+      computeArcCtrl(tipW, pW, _jetCtrl);
+      // 落点处的水流切线方向（从抛物线控制点斜向下落到命中点），毛发顺真实落水方向倒伏
+      const flowW = _v4.copy(pW).sub(_jetCtrl).normalize();
       toolTip.copy(tipW);
       toolFlow.copy(flowW);
       toolFlowValid = true;
-      // 毛发顺水流方向倒伏
       pushDirWorld = flowW.clone();
       aimJet(tipW, pW);
-      // 准星圈贴到落点上
-      const nW2 = _v2.copy(hit.face ? hit.face.normal : _zAxis).transformDirection(hit.object.matrixWorld);
+      // 准星圈贴到落点上，同时记录落点法线供持续轻水花使用
+      const nW2 = _v2.copy(hit.face ? hit.face.normal : _zAxis).transformDirection(hit.object.matrixWorld).normalize();
+      hoseHitNormal.copy(nW2);
       reticle.position.copy(pW).addScaledVector(nW2, 0.02);
       reticle.lookAt(_v1.copy(pW).add(nW2));
     } else if (step === 3) {
@@ -243,33 +323,28 @@ export function createTools(scene, platformTop) {
     return { pushDirWorld, pushDirLocal};
   }
 
+  // 落点轻量化水花：每次只溅起 2 颗细小水珠，顺着毛发表面法线轻弹散落
+  function emitLandingSplash(p, n) {
+    for (let i = 0; i < 2; i++) {
+      spawnParticle(
+        p.x + n.x * 0.03 + (Math.random() - 0.5) * 0.03,
+        p.y + n.y * 0.03 + (Math.random() - 0.5) * 0.03,
+        p.z + n.z * 0.03 + (Math.random() - 0.5) * 0.03,
+        n.x * (0.22 + Math.random() * 0.28) + (Math.random() - 0.5) * 0.35,
+        0.28 + Math.random() * 0.38 + Math.max(0, n.y) * 0.18,
+        n.z * (0.22 + Math.random() * 0.28) + (Math.random() - 0.5) * 0.35,
+        0.30 + Math.random() * 0.18, 0.026 + Math.random() * 0.018,
+        0.72, 0.90, 1.0, 0.82, -3.6, -0.02);
+    }
+  }
+
   function spawnStepParticles(step, hit) {
     const p = hit.point;
-    _n.copy(hit.face ? hit.face.normal : new THREE.Vector3(0, 1, 0)).transformDirection(hit.object.matrixWorld);
+    _n.copy(hit.face ? hit.face.normal : new THREE.Vector3(0, 1, 0)).transformDirection(hit.object.matrixWorld).normalize();
     if (step === 1) {
-      // 水柱粒子：从管口沿水流方向高速射向落点（管口离狗约 2 个单位，
-      // 速度和寿命要够粒子飞完整段水柱）
-      if (toolFlowValid) {
-        for (let i = 0; i < 7; i++) {
-          spawnParticle(
-          toolTip.x, toolTip.y, toolTip.z,
-          toolFlow.x * (8.5 + Math.random() * 1.5) + (Math.random() - 0.5) * 0.2,
-          toolFlow.y * (8.5 + Math.random() * 1.5),
-          toolFlow.z * (8.5 + Math.random() * 1.5) + (Math.random() - 0.5) * 0.2,
-          0.22 + Math.random() * 0.06, 0.032 + Math.random() * 0.02,
-          0.55, 0.8, 1.0, 0.85, -1.2, 0);
-        }
-      }
-      // 命中点飞溅
-      for (let i = 0; i < 5; i++) {
-        spawnParticle(
-        p.x + _n.x * 0.05, p.y + _n.y * 0.05, p.z + _n.z * 0.05,
-        _n.x * (0.3 + Math.random() * 0.5) + (Math.random() - 0.5) * 0.5,
-        0.5 + Math.random() * 0.7,
-        _n.z * (0.3 + Math.random() * 0.5) + (Math.random() - 0.5) * 0.5,
-        0.5 + Math.random() * 0.35, 0.05 + Math.random() * 0.045,
-        0.3, 0.64, 1.0, 0.9, -3.4, 0);
-      }
+      // 水流本体已由抛物线着色器水柱承载，这里只在拖动落点补一点轻巧水花
+      hoseHitNormal.copy(_n);
+      if (Math.random() < 0.65) emitLandingSplash(p, _n);
     } else if (step === 2) {
       for (let i = 0; i < 4; i++) {
         spawnParticle(
@@ -298,10 +373,53 @@ export function createTools(scene, platformTop) {
     }
   }
 
-  function updateFrame({ mode, done, step, scrubbing, t, camera, controlsTarget}) {
+  let splashAcc = 0;
+  let dripAcc = 0;
+  const _dripWorld = new THREE.Vector3();
+
+  // 比格被打湿区域的轻量滴水粒子：只在第 1 步（冲洗）和第 2 步（擦干）生效，
+  // 随机抽样几处绑定姿态顶点，若该处局部湿度 > 0.54（尚未被毛巾擦到半干 0.48），
+  // 就按当前蒙皮姿态算出真实世界位置滴落一颗小水珠；擦干后自动结束。
+  function updateWetDrips(dt, dogMesh, sampleWet, wetAvg) {
+    if (!dogMesh || !dogMesh.geometry || wetAvg <= 0.04) return;
+    const rate = 4 + wetAvg * 11; // 全湿时约每秒 15 颗小水滴，在场上同时只有 ~7 颗，非常轻量
+    dripAcc += dt * rate;
+    if (dripAcc < 1) return;
+    const drops = Math.min(2, dripAcc | 0);
+    dripAcc -= drops;
+    const posAttr = dogMesh.geometry.getAttribute('position');
+    if (!posAttr) return;
+    const count = posAttr.count;
+    for (let d = 0; d < drops; d++) {
+      let picked = -1;
+      for (let tries = 0; tries < 7; tries++) {
+        const vi = (Math.random() * count) | 0;
+        const bx = posAttr.getX(vi), by = posAttr.getY(vi), bz = posAttr.getZ(vi);
+        // 偏向腹部、胸侧、四肢、耳尖和下巴等容易挂水滴落的部位（高背脊较少直接往下滴）
+        if (by > 0.42 && Math.random() < 0.65) continue;
+        if (sampleWet(bx, by, bz) > 0.54) { picked = vi; break; }
+      }
+      if (picked < 0) continue;
+      dogMesh.getVertexPosition(picked, _dripWorld);
+      _dripWorld.applyMatrix4(dogMesh.matrixWorld);
+      spawnParticle(
+        _dripWorld.x + (Math.random() - 0.5) * 0.015,
+        _dripWorld.y - 0.012,
+        _dripWorld.z + (Math.random() - 0.5) * 0.015,
+        (Math.random() - 0.5) * 0.03,
+        -0.04 - Math.random() * 0.06,
+        (Math.random() - 0.5) * 0.03,
+        0.52 + Math.random() * 0.18,
+        0.024 + Math.random() * 0.012,
+        0.74, 0.91, 1.0, 0.80, -3.5, -0.01);
+    }
+  }
+
+  function updateFrame({ mode, done, step, scrubbing, t, dt = 0.016, camera, controlsTarget}) {
     // 工具显隐：毛巾 / 吹风机只在按住拖动时出现；
     // 水管在整个冲洗步都立在前景，让玩家先看清管子在哪儿再上手
     const toolActive = scrubbing &&!done && mode === 'wash';
+    jetUniforms.uTime.value = t;
     gunGroup.visible = mode === 'wash' && !done && step === 1;
     if (gunGroup.visible) {
       // 基座摆在相机与狗之间、画面下方偏右，离狗约 2 个单位：
@@ -314,11 +432,22 @@ export function createTools(scene, platformTop) {
         0,
         controlsTarget.z + camH.z * 2.05 + camH.x * 0.38);
       }
-      if (!toolActive) hoseAim.set(0, 1.05, 0);
-      hosePivot.lookAt(hoseAim);
-      if (toolActive) {
+      if (!toolActive) {
+        hoseAim.set(controlsTarget.x, 1.05, controlsTarget.z);
+        hosePivot.lookAt(hoseAim);
+      } else {
+        gunGroup.updateWorldMatrix(true, true);
+        const tipW0 = gunTip.getWorldPosition(_v3);
+        computeArcCtrl(tipW0, hoseAim, _jetCtrl);
+        hosePivot.lookAt(_jetCtrl);
         gunGroup.updateWorldMatrix(true, true);
         aimJet(gunTip.getWorldPosition(_v3), hoseAim);
+        // 按住不动冲同一块泥时，落点也持续溅起细小水花
+        splashAcc += dt;
+        if (splashAcc >= 0.055) {
+          splashAcc = 0;
+          emitLandingSplash(hoseAim, hoseHitNormal);
+        }
       }
     }
     jetMesh.visible = gunGroup.visible && toolActive;
@@ -333,7 +462,7 @@ export function createTools(scene, platformTop) {
     gunGroup, hosePivot, gunTip, hoseAim, dryerGroup, dryerTip, towelGroup,
     jetMesh, reticle, aimJet,
     spawnParticle, updateParticles, positionForHit, spawnStepParticles,
-    updateFrame, resetFlow,
+    updateWetDrips, updateFrame, resetFlow,
     get toolFlowValid() { return toolFlowValid;},
   };
 }

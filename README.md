@@ -74,8 +74,9 @@ scene / tools / audio ──> three（+ addons）
 | 2 | `actions.update(t)` + `actions.applyPose(t, dt)` | 躺下变速、躺下计时、起身两阶段；叠加四肢/脚腕/脊椎/尾巴自然微弯（叠加前快照纯动画四元数） |
 | 3 | `input.processPending()` | 至多一次蒙皮射线（针对弯曲后真实姿态命中），分发 `applyScrub`/`applyPet` |
 | 4 | `gaze.update({now, dt, headLead})` | 眨眼推进；目光角与张嘴下颌角作为**绝对量**叠加到 Neck/Head/Jaw（叠加前快照纯动画四元数） |
+| 4.5 | `wetness.evaporate(...)`（仅第 3 步） | 吹干阶段自然风干：即使不吹也按约 2 秒 1% 均匀衰减贴皮湿度体素 |
 | 5 | 网格节流刷新（约 5Hz） | `dirt.refresh()`/`wetness.refresh()` 上传纹理、重算统计、查过关 |
-| 6 | `tools.updateFrame(...)` | 工具显隐、水管基座摆位、水柱/准星 |
+| 6 | `tools.updateFrame(...)` + `updateWetDrips(...)` | 工具显隐、水管基座与抛物线水柱/落点轻水花、湿毛区域水珠滴落（擦干后结束） |
 | 7 | `fur.update({t, dt, wet, done, flutterTarget, pushTarget})` | 写 shader 标量 uniforms（湿度平滑、飘动、压伏、毛长） |
 | 8 | 环境/呼吸/重量层/粒子/`controls.update()` | 花粉云朵、dogGroup 呼吸与躺下重量偏移、粒子推进、视角阻尼 |
 | 9 | `renderer.render` + `scene.adaptQuality(...)` | 渲染；自适应画质只收壳层/关阴影，永不降像素比 |
@@ -194,8 +195,9 @@ Uniform 契约（`fur.js` 的 `sharedUniforms`，所有毛发材质共享同一 
 
 ## 玩法口径（改数值前先看）
 
-- 冲洗过关：清洁度 ≥0.88 且湿度 ≥0.45 且拖动量 ≥2.5（`main.js` 的 `GATE`）。清洁度封顶约 0.93（爪底等射线打不到处也有泥），门槛别再往上抬。
-- 擦干/吹干逐块清除湿度：毛巾只能擦到半干 0.48，吹风机吹到 0。过关 = 全身平均湿度 ≤ 变绿线（擦干 0.62 / 吹干 0.16）且至少 3 个面各自达标；进度与过关同一套算法（`wetness.stepFrac`），达标即 100%，不要再加隐藏线（四面全绿卡 95% 的教训）。
+- 冲洗过关：清洁度 ≥0.88 且湿度 ≥0.45 且拖动量 ≥2.5（`main.js` 的 `GATE`）。清洁度封顶约 0.93（爪底等射线打不到处也有泥），门槛别再往上抬。水柱采用 GPU 二次贝塞尔缓和抛物线 + 表面多频微波动着色器，落点带轻量水花粒子；第 1/2 步被打湿（局部湿度 >0.54）的毛发区域会持续滴落细小水珠，毛巾擦到半干或擦干步结束即停止滴水。
+- 擦干/吹干逐块清除湿度：毛巾只能擦到半干 0.48，吹风机吹到 0；进入第 3 步吹干后自带自然风干（玩家不操作也会按约 2 秒 1% 进度均匀风干）。过关 = 全身平均湿度 ≤ 变绿线（擦干 0.62 / 吹干 0.16）且至少 3 个面各自达标；进度与过关同一套算法（`wetness.stepFrac`），达标即 100%，不要再加隐藏线（四面全绿卡 95% 的教训）。
+- 场景防遮挡与加载优化：比格整体前移到 `DOG_Z = 1.8`，所有树木/长椅/路灯外移至相机最大环绕半径（6.2）之外，360° 转视角到狗背后绝不会被树挡住；首屏通过 `preload`/`modulepreload` 并行预取、压缩版 `three.module.js`、GLB 法线/ORM 贴图瘦身、贴皮表面体素掩码（`grid.buildSurfaceMask`，省掉 92% 空白体素噪声计算）以及眼周局部像素回读大幅提速。
 - 躺下只认右侧肚皮（`grid.isBellyLocal`，x>0.03 的腹底右半），洗左侧身体不触发；躺下约 12~16 秒后自己起身。
 - 单指操作、双指视角；三指系统截图手势会吞抬手事件，`input.js` 有多重触摸状态复位（主指针僵尸检测、blur/pagehide/visibilitychange、touchcancel、lostpointercapture），改输入时别删。
 - 叫声无声无字无气泡，`audio.js` 的 `playBark` 是占位。

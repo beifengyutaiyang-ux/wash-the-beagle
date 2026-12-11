@@ -305,6 +305,7 @@ function enterPetMode() {
 
 /* ================= 主循环 ================= */
 let lastCleanCheck = 0;
+let airDryAcc = 0;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -318,6 +319,18 @@ function animate() {
   input.processPending();
   // 4. 眨眼 + 目光与张嘴下颌角叠加（绝对量，快照在 gaze 内部）
   gaze.update({ now: t, dt, headLead: actions.headLead(t) });
+  // 4.5 第 3 步（吹干）自然风干：即使玩家不吹，也会随时间缓慢风干（约 2 秒推进 1% 吹干进度）
+  if (state.mode === 'wash' && !state.done && state.step === 3) {
+    airDryAcc += dt;
+    if (airDryAcc >= 0.25) {
+      const span = Math.max(0.20, state.wetAvgStart3 - GATE.wet3);
+      // 每秒推进 0.5% 吹干跨度（即 2 秒 1%），均匀作用于贴皮湿度体素，四面与毛色同步自然变干
+      wetness.evaporate(span * 0.005 * airDryAcc);
+      airDryAcc = 0;
+    }
+  } else {
+    airDryAcc = 0;
+  }
   // 5. 网格节流刷新：上传纹理 + 重算清洁度/湿度 + 查过关
   if ((dirt.dirty || wetness.dirty) && t - lastCleanCheck > 0.2) {
     lastCleanCheck = t;
@@ -326,12 +339,15 @@ function animate() {
     ui.refreshUI();
     checkStepDone();
   }
-  // 6. 工具显隐与水管摆位
+  // 6. 工具显隐、水管摆位与落点水花 + 湿毛区域水滴下落（擦干完成后即结束）
   const toolActive = tools.updateFrame({
     mode: state.mode, done: state.done, step: state.step,
-    scrubbing: state.scrubbing, t,
+    scrubbing: state.scrubbing, t, dt,
     camera: sceneApi.camera, controlsTarget: sceneApi.controls.target,
   });
+  if (state.mode === 'wash' && !state.done && (state.step === 1 || state.step === 2)) {
+    tools.updateWetDrips(dt, model.dogMesh, wetness.sampleLocal, state.wet);
+  }
   // 7. 毛发 uniforms：飘动只认吹风机真在吹；压伏吹风弱于水流/毛巾
   const flutterTarget = (state.mode === 'wash' && state.step === 3 && state.scrubbing) ? 1 : 0;
   const pushTarget = toolActive ? (state.step === 3 ? 0.55 : 1.0) : (state.petting ? 0.8 : 0);

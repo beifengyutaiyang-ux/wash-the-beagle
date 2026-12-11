@@ -45,7 +45,6 @@ function repaintPaintedEyes(furMat) {
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
   ctx.drawImage(img, 0, 0);
-  const px = ctx.getImageData(0, 0, W, H).data;
   const median = (a) => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
   for (const eye of EYES) {
     const cx = eye.uv[0] * W, cy = (1 - eye.uv[1]) * H;
@@ -53,12 +52,15 @@ function repaintPaintedEyes(furMat) {
     const rs = [], gs = [], bs = [];
     const x0 = Math.max(0, Math.floor(cx - rOut)), x1 = Math.min(W - 1, Math.ceil(cx + rOut));
     const y0 = Math.max(0, Math.floor(cy - rOut)), y1 = Math.min(H - 1, Math.ceil(cy + rOut));
+    // 只回读眼周约 120×120 的小方块像素（~57KB），避免整张 2048×2048（16.7MB）同步回读卡住移动端主线程
+    const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
+    const px = ctx.getImageData(x0, y0, rw, rh).data;
     for (let y = y0; y <= y1; y += 2) {
       for (let x = x0; x <= x1; x += 2) {
         const dx = x - cx, dy = y - cy;
         const d = Math.sqrt(dx * dx + dy * dy);
         if (d < rIn || d > rOut) continue;
-        const i = (y * W + x) * 4;
+        const i = ((y - y0) * rw + (x - x0)) * 4;
         rs.push(px[i]); gs.push(px[i + 1]); bs.push(px[i + 2]);
       }
     }
@@ -153,6 +155,7 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
   const shellMeshes = [];
   const dogGroup = new THREE.Group();
   dogGroup.position.y = sceneApi.PLATFORM_TOP;
+  dogGroup.position.z = sceneApi.DOG_Z || 0;
   dogGroup.rotation.y = 0.55;
   sceneApi.scene.add(dogGroup);
   const restPose = new Map(); // 骨名 -> {position, quaternion, scale} 初始姿态克隆（load 时缓存）
@@ -660,7 +663,7 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
     const furPositions = furGeo.getAttribute('position').array;
     dirt.init(furGeo, furVertIndices, furPositions);
     dirt.generate();
-    wetness.init(dirt.bounds, furVertIndices, furPositions);
+    wetness.init(dirt.bounds, furVertIndices, furPositions, dirt.surfaceIndices);
     wetness.fill(0);
     fur.bindGrids(dirt.grid, wetness.grid);
 
