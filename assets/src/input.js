@@ -1,0 +1,166 @@
+// input.js —— 统一输入与射线分发：Pointer/Touch 事件、双指相机控制
+// 的手势仲裁、蒙皮射线检测，全部收口在这里，别的模块不监听指针事件。
+//
+// 分工：单指 = 操作（冲水/擦/吹/摸，命中后经 onHit 分发给 main），
+// 双指 = 视角（OrbitControls 的 TWO=DOLLY_ROTATE，见 scene.js）；
+// 第二根手指落下立刻停下单指操作把手势交给视角。pointermove 不直接
+// 做射线，只置 pendingHit，main 每帧调 processPending() 至多做一次
+// 蒙皮射线检测——手机上不重复付高开销检测的钱。
+//
+// 接口：
+// createInput({canvas, camera, sceneApi, model, state,
+// onHit(hit, lastLocal)->newLastLocal, onBlink, onGestureEnd})
+// processPending() main 每帧调用（mixer 之后、actions 之前）
+// activePointerCount 诊断读数
+import * as THREE from 'three';
+import { bindLocalFromHit} from './grid.js';
+
+export function createInput({ canvas, camera, sceneApi, model, state, onHit, onBlink, onGestureEnd}) {
+  const raycaster = new THREE.Raycaster();
+  const pointerNDC = new THREE.Vector2();
+  let lastLocal = null; // 上一次命中点的绑定姿态本地坐标（拖动距离/方向用）
+  let pendingHit = false; // pointermove 只置位，main 每帧 processPending 做一次射线
+
+  function setNDC(e) {
+    const r = canvas.getBoundingClientRect();
+    pointerNDC.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+    pointerNDC.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+  }
+  // 全项目唯一的蒙皮射线检测入口：pointerdown 时一次、拖动时每帧至多
+  // 一次（processPending），避免多个模块各自监听、重复做高开销检测。
+  function raycastDog() {
+    const dogMesh = model.dogMesh;
+    if (!dogMesh) return null;
+    raycaster.setFromCamera(pointerNDC, camera);
+    const hits = raycaster.intersectObject(dogMesh, false);
+    return hits.length? hits[0]: null;
+  }
+
+  // 当前落下的指针集合：区分单指操作和双指视角的关键
+  const activePointers = new Set();
+  let scrubPointerId = null; // 正在洗澡 / 抚摸的那根手指，其余指针的移动不算操作
+  // 触摸状态整体复位。【2026-12-11 实测】三指下滑截图后页面动不了：
+  // 系统截图手势接管触摸时，抬手 / 取消事件可能根本不回页面，
+  // activePointers 和 OrbitControls 内部的 pointers 里就留下了永远
+  // 不会消失的旧指针——之后每一根新手指都被误判成“第二根手指”，
+  // 洗澡操作永远启动不了，双指视角也进不去。复位时把两边的状态
+  // 一起清掉：OrbitControls 内部数组没有清理口子，只能 dispose 后
+  // 按原参数重建（相机位置和 target 保留，画面不会跳）。
+  function resetPointerState() {
+    activePointers.clear();
+    scrubPointerId = null;
+    pendingHit = false;
+    lastLocal = null;
+    state.scrubbing = false;
+    state.petting = false;
+    onGestureEnd();
+    sceneApi.resetControls();
+  }
+  // 兜底一：新落下的手指若是主指针（isPrimary），说明浏览器认为当前
+  // 没有别的同类指针按着；此时集合里还有旧指针，必然是系统手势吞掉
+  // 抬手事件留下的僵尸，先整体复位再处理这一指。用捕获阶段挂在
+  // window 上，保证赶在 canvas 上的 OrbitControls 收到 pointerdown
+  // 之前复位，否则它会把新手指叠到僵尸指针上继续卡死。
+  window.addEventListener('pointerdown', (e) => {
+    if (e.isPrimary && activePointers.size > 0) resetPointerState();
+  }, true);
+  // 兜底二：页面被系统接管 / 切走时直接复位，不等下一指来发现。
+  // 截图浮层、来电、切后台都会触发其中至少一个；正常洗澡时
+  // 这些事件不会发生，复位也只清触摸状态，不动游戏进度。
+  window.addEventListener('blur', () => { if (activePointers.size > 0) resetPointerState(); });
+  window.addEventListener('pagehide', () => { if (activePointers.size > 0) resetPointerState(); });
+  document.addEventListener('visibilitychange', () => {
+    if (activePointers.size > 0) resetPointerState();
+  });
+  // 兜底三：touchcancel 是系统明确说“这组触摸被接管了”，
+  // 即使 pointercancel 没送到，也按整体复位处理
+  window.addEventListener('touchcancel', () => {
+    if (activePointers.size > 0) resetPointerState();
+  }, { passive: true });
+  canvas.addEventListener('pointerdown', (e) => {
+    activePointers.add(e.pointerId);
+    setNDC(e);
+    onBlink();
+    if (state.mode === 'showcase') return;
+    if (activePointers.size >= 2) {
+      // 第二根手指落下：立刻停下单指的洗澡 / 抚摸操作，
+      // 这一手势整体交给双指视角（OrbitControls 的 TWO = DOLLY_ROTATE）。
+      // 触摸路径全程不关 controls.enabled——单指不转视角靠的是
+      // touches.ONE = null，关了 enabled 反而会让 controls 收不到
+      // 第二根手指、双指永远进不了旋转状态
+      state.scrubbing = false;
+      state.petting = false;
+      scrubPointerId = null;
+      pendingHit = false;
+      lastLocal = null;
+      onGestureEnd();
+      sceneApi.controls.enabled = true;
+      return;
+    }
+    const hit = raycastDog();
+    if (hit) {
+      state.scrubbing = true;
+      scrubPointerId = e.pointerId;
+      // 只有鼠标 / 触控笔还走“拖狗身上时关掉旋转”的旧拦截；
+      // 触摸单指由 touches.ONE = null 天然不转，不需要关
+      if (e.pointerType!== 'touch') sceneApi.controls.enabled = false;
+      canvas.setPointerCapture(e.pointerId);
+      lastLocal = bindLocalFromHit(hit, model.dogMesh);
+      if (state.mode === 'pet') state.petting = true;
+      // 命中分发给 main：洗澡/抚摸的业务都在 main，input 只管手势与射线。
+      // 回调返回新的 lastLocal（绑定姿态坐标），input 保存供下一次拖动用。
+      const nl = onHit(hit, lastLocal);
+      if (nl) lastLocal = nl;
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!state.scrubbing || e.pointerId !== scrubPointerId) return;
+    setNDC(e);
+    pendingHit = true;
+  });
+  function endScrub() {
+    state.scrubbing = false;
+    state.petting = false;
+    scrubPointerId = null;
+    pendingHit = false;
+    sceneApi.controls.enabled = true;
+    lastLocal = null;
+    onGestureEnd();
+  }
+  function onPointerEnd(e) {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.delete(e.pointerId);
+    endScrub();
+  }
+  // 抬手 / 取消挂在 window 上收：指针捕获被系统收回、手指在面板上
+  // 抬起等情况，canvas 不一定收得到，window 一定收得到
+  window.addEventListener('pointerup', onPointerEnd);
+  window.addEventListener('pointercancel', onPointerEnd);
+  // 捕获丢失但没等来 pointerup / pointercancel（系统接管的另一种形态）：
+  // 这根指针已经不在了，从集合里摘掉；摘完没指针了就整体复位，
+  // 把 OrbitControls 里对应的僵尸指针一并清掉。正常抬手时
+  // lostpointercapture 在 pointerup 之后触发，那时集合里已没有它，不会误触发。
+  canvas.addEventListener('lostpointercapture', (e) => {
+    if (!activePointers.has(e.pointerId)) return;
+    activePointers.delete(e.pointerId);
+    if (activePointers.size === 0) resetPointerState();
+    else endScrub();
+  });
+
+  // main 每帧调用：拖动中且有待处理移动时做一次射线并分发命中；
+  // 没命中（拖出狗身）就断开 lastLocal，下一次命中不算拖动距离。
+  function processPending() {
+    if (!state.scrubbing ||!pendingHit) return;
+    pendingHit = false;
+    const hit = raycastDog();
+    if (hit) {
+      const nl = onHit(hit, lastLocal);
+      if (nl) lastLocal = nl;
+    } else lastLocal = null;
+  }
+
+  return {
+    processPending, raycastDog,
+    get activePointerCount() { return activePointers.size;},
+  };
+}

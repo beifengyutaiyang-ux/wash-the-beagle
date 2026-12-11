@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>洗洗比格犬</title>
+    <!-- UI 样式在 assets/style.css，index.html 只留 DOM 壳子 -->
+    <link rel="stylesheet" href="./assets/style.css" />
+    <!-- 无构建工具的 ES Modules：importmap 把裸模块名指向本地 Three.js，
+         所有 src 模块统一用标准 import（import * as THREE from 'three'）。
+         为什么放在 assets/ 下：Muse 静态空间只对外提供 index.html 和
+         assets/，模块放 assets/src/ 才能在空间里直接跑；将来推到 GitHub
+         保持同一布局即可，静态托管同样直接可用。 -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./assets/vendor/three.module.js",
+          "three/addons/": "./assets/vendor/addons/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+
+    <!-- 步骤指示 + 本步进度 -->
+    <div id="steps" class="card">
+      <div class="row">
+        <div class="step" id="step-1">
+          <div class="bubble">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.7c3.4 4.1 6.3 7.6 6.3 11a6.3 6.3 0 1 1-12.6 0c0-3.4 2.9-6.9 6.3-11z"/></svg>
+          </div>
+          <div class="name">冲洗</div>
+        </div>
+        <div class="link" id="link-1"></div>
+        <div class="step" id="step-2">
+          <div class="bubble">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 4h14v9.5a4.5 4.5 0 0 1-4.5 4.5h-5A4.5 4.5 0 0 1 5 13.5z"/><path d="M5 8.5c2 1.4 4-1.2 7 0s5-1.4 7 0"/></svg>
+          </div>
+          <div class="name">擦干</div>
+        </div>
+        <div class="link" id="link-2"></div>
+        <div class="step" id="step-3">
+          <div class="bubble">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8h8.5a2.75 2.75 0 1 0-2.75-2.75"/><path d="M2.5 12.5h13.5a2.75 2.75 0 1 1-2.75 2.75"/><path d="M3 16.5h5a2.25 2.25 0 1 1-2.25 2.25"/></svg>
+          </div>
+          <div class="name">吹干</div>
+        </div>
+      </div>
+      <div id="stepbar-wrap">
+        <div class="bar-label"><span id="stepbar-name">冲洗</span><b id="stepbar-pct">0%</b></div>
+        <div class="bar"><i id="stepbar-fill"></i></div>
+      </div>
+    </div>
+
+    <!-- 底部面板：四个面的参考进度 + 清洁度 / 湿度 -->
+    <div id="panel" class="card">
+      <div id="zones" style="display:none">
+        <span class="zone-chip" data-zone="front">正面</span>
+        <span class="zone-chip" data-zone="right">右侧</span>
+        <span class="zone-chip" data-zone="back">背面</span>
+        <span class="zone-chip" data-zone="left">左侧</span>
+      </div>
+      <div class="meters">
+        <div>
+          <div class="bar-label"><span>清洁度</span><b id="clean-pct">0%</b></div>
+          <div class="bar"><i id="clean-fill"></i></div>
+        </div>
+        <div>
+          <div class="bar-label"><span>湿度</span><b id="wet-pct">干爽</b></div>
+          <div class="bar"><i id="wet-fill"></i></div>
+        </div>
+      </div>
+      <div id="credit">
+        模型 “Beagle Dog” by mint.gg，CC0 1.0
+      </div>
+    </div>
+
+    <!-- 完成弹层：展示动画后定格的开心快照 -->
+    <div id="done-overlay">
+      <div id="photo-card">
+        <img id="photo-img" alt="洗干净的小比格开心快照" />
+        <div id="photo-caption">人，谢谢你！</div>
+      </div>
+      <div id="done-title">洗得干干净净啦</div>
+      <p id="done-sub">小比格洗得干干净净了</p>
+      <div id="done-btns">
+        <button id="share-btn" class="done-btn" type="button">分享照片</button>
+        <button id="pet-btn" class="done-btn" type="button">继续摸摸小比格</button>
+      </div>
+      <button id="again-link" type="button">再洗一次</button>
+    </div>
+
+    <!-- 抚摸模式面板 -->
+    <div id="pet-panel" class="card">
+      <p>摸摸小比格</p>
+      <button id="rewash-btn" type="button">重新洗澡</button>
+    </div>
+
+    <div id="flash"></div>
+
+    <!-- 加载层 -->
+    <div id="loading">
+      <div class="spinner"></div>
+      <div class="t1">正在接小比格过来洗澡…</div>
+      <div class="t2" id="loading-sub">加载 3D 模型中，马上就好</div>
+    </div>
+    <script>
+      // 入口：动态 import 主模块。模块内部全是标准 ES Module 静态 import，
+      // 这里不用 <script type="module" src> 是因为 Muse 私有渲染不接受
+      // 本地 module script；动态 import 在空间和普通静态托管下都能跑，
+      // importmap 对动态 import 同样生效。
+      import('./assets/src/main.js').catch((err) => {
+        console.error(err);
+        var sub = document.getElementById('loading-sub');
+        if (sub) sub.textContent = '页面脚本加载失败，请刷新页面再试。';
+      });
+    </script>
+  </body>
+</html>

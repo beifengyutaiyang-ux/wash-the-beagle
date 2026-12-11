@@ -1,0 +1,238 @@
+// fur.js —— 壳层毛发与共享 Shader Uniforms。
+//
+// 毛发是沿法线多层复制同一蒙皮几何的壳层（shell fur）：底毛 patchBaseFur
+// 混泥色/湿色，壳层 patchShell 按噪声贴图 discard 出毛束、外扩、受力
+// 倒伏、吹风飘动、眼周无毛、脸部短毛。所有材质共享同一份 sharedUniforms
+// 对象（同一 {value} 引用），main 每帧只通过 update() 写一次。
+//
+// 污渍/湿度网格以 Data3DTexture 形式绑定（bindGrids，
+// 只绑一次，纹理对象不变、内容靠 needsUpdate 刷新）：
+// uDirt3D / uWet3D sampler3D，.r 通道 0~1，uvw=(vLocalPos-uDirtMin)*uDirtInvSize
+// uDirtMin / uDirtInvSize 网格包围盒（两张网格共用，见 grid.js）
+// 每帧标量走 update({t, dt, wet, done, flutterTarget, pushTarget})：
+// wet 全身平均湿度（内部平滑后写 uWet 并算毛长 uFurLen），
+// flutterTarget 吹风飘动目标（只有吹风机真在吹时为 1），
+// pushTarget 工具压伏强度。作用点/受力方向走 setToolForce()。
+// 完整契约表见 README「网格与 Shader 的数据传递格式」。
+import * as THREE from 'three';
+import { HEAD_Z0, HEAD_Z1, smoothstep} from './grid.js';
+
+export const FUR_LEN_DRY = 0.042; // 干毛长只比全湿毛长略长一点
+export const FUR_LEN_WET = 0.028; // 全湿毛长，湿了贴伏变短
+
+export function createFur({ eyeCenters}) {
+  const sharedUniforms = {
+    uWet: { value: 0 },
+    uDirtColor: { value: new THREE.Color(0x452a13) },
+    uDirt3D: { value: null },
+    uWet3D: { value: null },
+    uDirtMin: { value: new THREE.Vector3() },
+    uDirtInvSize: { value: new THREE.Vector3(1, 1, 1) },
+    uFurLen: { value: 0.042 },
+    uFlutter: { value: 0 },
+    uTime: { value: 0 },
+    // 工具作用点（绑定姿态本地坐标）与毛发受力方向：喷水/吹风沿水流、
+    // 气流方向，擦拭沿拖动方向，毛发在作用点附近顺该方向倒伏摆动
+    uHitLocal: { value: new THREE.Vector3(0, -10, 0) },
+    uPushDir: { value: new THREE.Vector3(0, 0, 1) },
+    uPushAmt: { value: 0 },
+    uHeadZ: { value: new THREE.Vector2(HEAD_Z0, HEAD_Z1) },
+    uEyeA: { value: new THREE.Vector3(eyeCenters[0][0], eyeCenters[0][1], eyeCenters[0][2])},
+    uEyeB: { value: new THREE.Vector3(eyeCenters[1][0], eyeCenters[1][1], eyeCenters[1][2])},
+  };
+  // 毛长曲线：干 0.042 只比全湿 0.028 略长，湿度上来后平滑贴伏变短
+  function furLengthForWet(wet) {
+    return FUR_LEN_DRY + (FUR_LEN_WET - FUR_LEN_DRY) * smoothstep(0, 0.7, wet);
+  }
+
+  let wetSmooth = 0;
+
+  // 污渍/湿度纹理绑定：model 加载建好两张网格后调用一次。
+  // 纹理对象此后不变，内容更新走 VoxelGrid.flushTexture()。
+  function bindGrids(dirtGrid, wetGrid) {
+    sharedUniforms.uDirt3D.value = dirtGrid.texture;
+    sharedUniforms.uWet3D.value = wetGrid.texture;
+    const { min, size} = dirtGrid.bounds;
+    sharedUniforms.uDirtMin.value.set(min.x, min.y, min.z);
+    sharedUniforms.uDirtInvSize.value.set(1 / size.x, 1 / size.y, 1 / size.z);
+  }
+
+  // 工具作用点（绑定姿态本地坐标）与毛发受力方向（本地方向，已归一化）：
+  // 喷水/吹风沿水流、气流方向，擦拭/抚摸沿拖动方向，作用点附近毛发
+  // 顺该方向倒伏摆动。main 在 applyScrub/applyPet 里算好后传入，
+  // fur 不自己做坐标换算（换算在 grid.js）。
+  function setToolForce(hitLocal, pushDirLocal) {
+    if (hitLocal) sharedUniforms.uHitLocal.value.copy(hitLocal);
+    if (pushDirLocal) sharedUniforms.uPushDir.value.copy(pushDirLocal);
+  }
+
+  // 每帧更新标量 uniforms（main tick 里在 actions -> gaze 之后调用）。
+  // 毛发飘动（flutter）只属于吹风机正在吹的时候：旧条件里带了
+  // “|| state.done”，洗完进入抚摸模式后飘动量永远拉满——摸狗时毛发
+  // 还像被吹风机吹一样波动，就是那个 bug。现在 flutterTarget 只认
+  // 洗澡模式下第 3 步正按住吹风这一个条件（main 算好传入）。
+  function update({ t, dt, wet, done, flutterTarget, pushTarget}) {
+    sharedUniforms.uTime.value = t;
+    // 毛发状态：湿了贴伏变短变深，干了重新蓬松
+    wetSmooth += (wet - wetSmooth) * Math.min(1, dt * 5);
+    sharedUniforms.uWet.value = wetSmooth;
+    sharedUniforms.uFlutter.value += (flutterTarget - sharedUniforms.uFlutter.value) * Math.min(1, dt * 6);
+    // 毛发受力强度：按住时升起、松手平滑回落；吹风的压伏弱于水流和毛巾，
+    // 主要靠 flutter 的作用点加成表现飘动（pushTarget 由 main 按步算）
+    sharedUniforms.uPushAmt.value += (pushTarget - sharedUniforms.uPushAmt.value) * Math.min(1, dt * 10);
+    // 毛长曲线：干 0.042 只比全湿 0.028 略长，湿度上来后平滑贴伏变短
+    sharedUniforms.uFurLen.value = furLengthForWet(wetSmooth) * (done? 1.12: 1);
+  }
+
+  /* ================= 毛发噪声贴图（壳层用） =================
+     512×512 高对比毛束噪声：黑底 + 约 9000 根细亮短线（约 3px 宽、
+     10–22px 长、略带随机倾斜、亮度 140–255）。采样后 .r 通道只有
+     毛束处是高值、其余接近 0，壳层 discard 后只留下根根分明的毛束，
+     底色贴图能透出来，不再是一层同色雾罩。 */
+  function makeFurNoiseTexture() {
+    const S = 512;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const x = c.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, S, S);
+    x.lineCap = 'round';
+    for (let i = 0; i < 9000; i++) {
+      const v = 140 + (Math.random() * 115 | 0);
+      x.strokeStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
+      x.lineWidth = 2.4 + Math.random() * 1.2; // 约 3px
+      const cx = Math.random() * S, cy = Math.random() * S;
+      const len = 10 + Math.random() * 12; // 10–22px
+      const tilt = (Math.random() - 0.5) * 0.7; // 略带随机倾斜，主体沿 V 向
+      const dx = Math.sin(tilt) * len;
+      const dy = Math.cos(tilt) * len;
+      x.beginPath();
+      x.moveTo(cx, cy);
+      x.lineTo(cx + dx, cy + dy);
+      x.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  function patchBaseFur(mat) {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWet = sharedUniforms.uWet;
+      shader.uniforms.uDirtColor = sharedUniforms.uDirtColor;
+      shader.uniforms.uDirt3D = sharedUniforms.uDirt3D;
+      shader.uniforms.uWet3D = sharedUniforms.uWet3D;
+      shader.uniforms.uDirtMin = sharedUniforms.uDirtMin;
+      shader.uniforms.uDirtInvSize = sharedUniforms.uDirtInvSize;
+      shader.uniforms.uHeadZ = sharedUniforms.uHeadZ;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLocalPos = position;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nuniform float uWet;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;')
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          {
+            float dirtA = texture2D( uDirt3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
+            dirtA *= 1.0 - smoothstep( uHeadZ.x, uHeadZ.y, vLocalPos.z ) * 0.96;
+            dirtA = pow( dirtA, 0.75 ); // 抬升中间值，泥斑边缘也看得清
+            diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.92 );
+            // 湿度按块采样：湿的地方才变深，毛巾擦过 / 吹风吹过的地方会一块块变浅
+            float wetA = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
+            diffuseColor.rgb *= mix( 1.0, 0.52, wetA );
+          }`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          {
+            float wetR = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
+            roughnessFactor = mix( roughnessFactor, 0.3, wetR * 0.75 );
+          }`);
+    };
+  }
+
+  function patchShell(mat, t, furTexture, noiseTexture) {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uShellT = { value: t };
+      shader.uniforms.uFurMap = { value: furTexture };
+      shader.uniforms.uNoiseMap = { value: noiseTexture };
+      shader.uniforms.uWet = sharedUniforms.uWet;
+      shader.uniforms.uDirtColor = sharedUniforms.uDirtColor;
+      shader.uniforms.uDirt3D = sharedUniforms.uDirt3D;
+      shader.uniforms.uWet3D = sharedUniforms.uWet3D;
+      shader.uniforms.uDirtMin = sharedUniforms.uDirtMin;
+      shader.uniforms.uDirtInvSize = sharedUniforms.uDirtInvSize;
+      shader.uniforms.uFurLen = sharedUniforms.uFurLen;
+      shader.uniforms.uFlutter = sharedUniforms.uFlutter;
+      shader.uniforms.uTime = sharedUniforms.uTime;
+      shader.uniforms.uHitLocal = sharedUniforms.uHitLocal;
+      shader.uniforms.uPushDir = sharedUniforms.uPushDir;
+      shader.uniforms.uPushAmt = sharedUniforms.uPushAmt;
+      shader.uniforms.uHeadZ = sharedUniforms.uHeadZ;
+      shader.uniforms.uEyeA = sharedUniforms.uEyeA;
+      shader.uniforms.uEyeB = sharedUniforms.uEyeB;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vShellUv;\nuniform float uShellT;\nuniform float uFurLen;\nuniform float uFlutter;\nuniform float uTime;\nuniform vec2 uHeadZ;\nuniform vec3 uHitLocal;\nuniform vec3 uPushDir;\nuniform float uPushAmt;\nuniform vec3 uEyeA;\nuniform vec3 uEyeB;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vLocalPos = position;
+          vShellUv = uv;`)
+        .replace('#include <skinning_vertex>', `#include <skinning_vertex>
+          {
+            // 壳层外扩必须在蒙皮之后做：begin_vertex 时 transformed 还是绑定姿态，
+            // 在那里沿法线外扩会被 skinning 再转一次方向（腿抬起时毛会歪）。
+            // 这里 transformed 已是当前姿态的本地坐标，objectNormal 也已蒙皮，
+            // 沿它外扩才是正确的毛尖方向；vLocalPos 仍是绑定姿态坐标，
+            // 脸部掩码和污渍采样用的都是它，和 CPU 端一致。
+            // 脸部毛长约为身体的四成：有一点毛茸茸，但比身上短、五官仍清楚
+            float furMask = mix( 0.42, 1.0, 1.0 - smoothstep( uHeadZ.x, uHeadZ.y, vLocalPos.z ) );
+            // 眼睛周围一小圈完全不长毛：眼球半径 0.068，内圈 0.075 内长度归零，
+            // 到 0.135 平滑恢复，避免绒毛糊住、挡住眼睛显得诡异
+            float eyeDist = min( distance( vLocalPos, uEyeA ), distance( vLocalPos, uEyeB ) );
+            float eyeMask = smoothstep( 0.075, 0.135, eyeDist );
+            furMask *= eyeMask;
+            // 工具作用点附近：毛发被压伏（press）并顺受力方向倒伏（pushT），
+            // 吹风时同处的飘动也更强（flutter 乘 hitFall 加成）
+            float hitFall = exp( -pow( distance( vLocalPos, uHitLocal ) / 0.34, 2.0 ) );
+            float flutter = sin( uTime * 34.0 + vLocalPos.x * 40.0 + vLocalPos.y * 30.0 ) * 0.006 * uFlutter * ( 1.0 + hitFall * 2.2 );
+            float press = 1.0 - 0.5 * uPushAmt * hitFall;
+            transformed += objectNormal * ( ( uShellT * uFurLen + flutter ) * furMask * press );
+            vec3 pushT = uPushDir - objectNormal * dot( uPushDir, objectNormal );
+            transformed += pushT * ( uPushAmt * hitFall * ( 0.008 + uShellT * 0.045 ) * furMask );
+          }`);
+      shader.uniforms.uEyeA = sharedUniforms.uEyeA;
+      shader.uniforms.uEyeB = sharedUniforms.uEyeB;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vShellUv;\nuniform float uShellT;\nuniform float uWet;\nuniform highp sampler2D uFurMap;\nuniform highp sampler2D uNoiseMap;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;\nuniform vec3 uEyeA;\nuniform vec3 uEyeB;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          {
+            // 边缘绒光（fresnel rim）：轮廓处毛尖透光，强度随壳层升高、随局部湿度降低
+            float wetRim = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
+            vec3 rimViewDir = normalize( vViewPosition );
+            float rimFres = pow( 1.0 - abs( dot( normalize( normal ), rimViewDir ) ), 3.0 );
+            float rimAmt = rimFres * mix( 0.06, 0.5, uShellT ) * ( 1.0 - wetRim * 0.8 );
+            totalEmissiveRadiance += diffuseColor.rgb * rimAmt;
+          }`)
+        .replace('#include <map_fragment>', `
+          {
+            // 眼周无毛区：壳层片元直接丢弃，和顶点 furMask 归零双保险，眼睛周围干干净净
+            float eyeDistF = min( distance( vLocalPos, uEyeA ), distance( vLocalPos, uEyeB ) );
+            if ( eyeDistF < 0.088 ) discard;
+            // 脸上也长毛（长度在顶点阶段已按 furMask 压短），不再整片 discard
+            // 毛色取自模型 diffuse 贴图（mint 的毛色在贴图里，不在顶点色里）
+            vec3 furCol = texture2D( uFurMap, vShellUv ).rgb;
+            float strand = texture2D( uNoiseMap, vShellUv * 4.0 ).r;
+            if ( strand < mix( 0.28, 0.80, uShellT ) ) discard;
+            float dirtA = texture2D( uDirt3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
+            dirtA *= 1.0 - smoothstep( uHeadZ.x, uHeadZ.y, vLocalPos.z ) * 0.96;
+            dirtA = pow( dirtA, 0.75 );
+            diffuseColor.rgb = furCol * mix( 0.85, 1.08, uShellT );
+            diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.9 );
+            // 湿度按块采样：湿毛一块块深色，擦 / 吹过的地方一块块变浅，和污渍清除同一个看法
+            float wetA = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
+            diffuseColor.rgb *= mix( 1.0, 0.55, wetA );
+          }`);
+    };
+  }
+
+  return {
+    sharedUniforms, bindGrids, setToolForce, update,
+    makeFurNoiseTexture, patchBaseFur, patchShell, furLengthForWet,
+    get wetSmooth() { return wetSmooth;},
+  };
+}

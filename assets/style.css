@@ -1,0 +1,205 @@
+/* 洗洗比格犬 UI 样式：从 index.html 抽离，index.html 只留 DOM 壳子。
+颜色走 CSS 变量，prefers-color-scheme 切换深色。 */
+:root {
+  --ink: #22435f;
+  --ink-soft: #5b7a94;
+  --card: rgba(255, 255, 255, 0.92);
+  --card-line: rgba(64, 140, 190, 0.18);
+  --blue: #2f9be8;
+  --blue-deep: #1c78c0;
+  --green: #35b96f;
+  --coral: #ff7a6b;
+  --track: rgba(47, 120, 170, 0.16);
+  --shadow: 0 10px 30px rgba(31, 92, 138, 0.16);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e9f3fb;
+    --ink-soft: #a9c3d8;
+    --card: rgba(19, 38, 56, 0.92);
+    --card-line: rgba(140, 200, 245, 0.22);
+    --track: rgba(160, 210, 245, 0.2);
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  color: var(--ink);
+  background: linear-gradient(180deg, #bfe7fb 0%, #e3f5ff 55%, #f2fbff 100%);
+}
+#scene { position: fixed; inset: 0; display: block; touch-action: none; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* ---------- 步骤指示 ---------- */
+#steps {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(94vw, 460px);
+  padding: 10px 14px 12px;
+  z-index: 10;
+}
+#steps .row { display: flex; align-items: flex-start; }
+.step { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.step .bubble {
+  width: 44px; height: 44px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--track); color: var(--ink-soft);
+  border: 2px solid transparent;
+  transition: background .3s, color .3s, transform .3s;
+}
+.step .bubble svg { width: 23px; height: 23px; }
+.step .name { font-size: 14px; font-weight: 700; color: var(--ink-soft); white-space: nowrap; }
+.step.active .bubble { background: var(--blue); color: #fff; transform: scale(1.1); box-shadow: 0 6px 16px rgba(47, 155, 232, .45); }
+.step.active .name { color: var(--ink); }
+.step.done .bubble { background: var(--green); color: #fff; }
+.step.done .name { color: var(--ink); }
+.link { flex: 0 0 26px; height: 3px; border-radius: 2px; background: var(--track); margin-top: 21px; }
+.link.done { background: var(--green); }
+#stepbar-wrap { margin-top: 10px; }
+.bar-label { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; color: var(--ink-soft); margin-bottom: 4px; }
+.bar-label b { color: var(--ink); font-size: 13px; }
+.bar { height: 10px; border-radius: 6px; background: var(--track); overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 0%; border-radius: 6px; transition: width .25s ease; }
+#stepbar-fill { background: linear-gradient(90deg, #57b6f0, var(--blue-deep)); }
+
+/* ---------- 底部面板 ---------- */
+#panel {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: min(94vw, 460px);
+  padding: 12px 16px 10px;
+  z-index: 10;
+}
+.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; }
+/* ---------- 擦干 / 吹干的面覆盖进度 ---------- */
+#zones { align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; justify-content: center; }
+.zone-chip { font-size: 12.5px; font-weight: 700; padding: 4px 12px; border-radius: 999px; background: var(--track); color: var(--ink-soft); transition: background .25s, color .25s; }
+.zone-chip.done { background: var(--green); color: #fff; }
+#clean-fill { background: linear-gradient(90deg, #6fd598, var(--green)); }
+#wet-fill { background: linear-gradient(90deg, #7cc4f5, var(--blue)); }
+#credit { margin-top: 9px; font-size: 11px; color: var(--ink-soft); text-align: center; line-height: 1.5; }
+#credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; padding: 2px 0; }
+
+/* ---------- 完成弹层：展示动画后的快照（宝丽来式） ---------- */
+#done-overlay {
+  position: fixed; inset: 0; z-index: 40;
+  display: none; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(24, 62, 92, 0.35);
+  padding: 20px;
+  overflow-y: auto;
+}
+#done-overlay.show { display: flex; }
+#photo-card {
+  width: min(86vw, 330px);
+  background: #fff;
+  padding: 12px 12px 10px;
+  border-radius: 6px;
+  box-shadow: 0 18px 44px rgba(20, 50, 80, .35);
+  transform: rotate(-2deg);
+  animation: pop .5s cubic-bezier(.2, 1.6, .4, 1);
+  text-align: center;
+}
+@keyframes pop { from { transform: scale(.7) rotate(-2deg); opacity: 0; } to { transform: scale(1) rotate(-2deg); opacity: 1; } }
+#photo-img { display: block; width: 100%; aspect-ratio: 4 / 4.4; object-fit: cover; border-radius: 3px; background: #dceefb; }
+#photo-caption {
+  font-family: "Kaiti SC", "STKaiti", "KaiTi", "PingFang SC", cursive;
+  font-size: 27px; font-weight: 700; color: #33506b;
+  margin: 10px 0 4px; letter-spacing: .04em;
+}
+#done-title { font-size: 25px; font-weight: 800; margin: 18px 0 4px; color: #fff; text-shadow: 0 2px 10px rgba(20,50,80,.35); }
+#done-sub { margin: 0 0 18px; font-size: 14.5px; color: rgba(255,255,255,.92); text-shadow: 0 1px 6px rgba(20,50,80,.3); }
+#done-btns { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.done-btn {
+  font: inherit; font-size: 16.5px; font-weight: 800;
+  border: none; border-radius: 999px;
+  padding: 12px 26px; min-height: 48px; cursor: pointer;
+  transition: transform .15s;
+}
+.done-btn:active { transform: scale(.95); }
+#share-btn { color: #fff; background: var(--blue); box-shadow: 0 8px 20px rgba(47, 155, 232, .45); }
+#pet-btn { color: #fff; background: var(--green); box-shadow: 0 8px 20px rgba(53, 185, 111, .45); }
+#again-link {
+  margin-top: 14px; font: inherit; font-size: 13.5px; font-weight: 700;
+  color: rgba(255,255,255,.9); background: none; border: none; cursor: pointer;
+  text-decoration: underline; text-underline-offset: 3px; padding: 6px 10px;
+}
+
+/* ---------- 抚摸模式面板 ---------- */
+#pet-panel {
+  position: fixed;
+  left: 50%; transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  width: min(94vw, 460px);
+  padding: 12px 16px;
+  z-index: 10;
+  display: none;
+  text-align: center;
+}
+#pet-panel.show { display: block; }
+#pet-panel p { margin: 0 0 10px; font-size: 15.5px; font-weight: 800; line-height: 1.4; }
+#rewash-btn {
+  font: inherit; font-size: 15px; font-weight: 800;
+  color: #fff; background: var(--coral);
+  border: none; border-radius: 999px;
+  padding: 10px 26px; min-height: 44px; cursor: pointer;
+  box-shadow: 0 8px 20px rgba(255, 122, 107, .4);
+}
+#rewash-btn:active { transform: scale(.95); }
+
+/* ---------- 快门闪光 ---------- */
+#flash {
+  position: fixed; inset: 0; z-index: 60; background: #fff;
+  opacity: 0; pointer-events: none;
+}
+#flash.go { animation: flashAnim .45s ease-out; }
+@keyframes flashAnim { 0% { opacity: 0; } 18% { opacity: .95; } 100% { opacity: 0; } }
+
+.heart {
+  position: fixed; bottom: 16vh; z-index: 50; pointer-events: none;
+  font-style: normal; line-height: 1;
+  animation: floatUp 2.8s ease-out forwards;
+}
+@keyframes floatUp {
+  0% { transform: translateY(0) translateX(0) rotate(0deg) scale(.7); opacity: 0; }
+  12% { opacity: 1; }
+  100% { transform: translateY(-52vh) translateX(var(--sway, 30px)) rotate(24deg) scale(1.2); opacity: 0; }
+}
+
+/* ---------- 加载层 ---------- */
+#loading {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+  background: linear-gradient(180deg, #bfe7fb, #eef9ff);
+  color: #22435f; text-align: center; padding: 24px;
+  transition: opacity .5s;
+}
+#loading.hide { opacity: 0; pointer-events: none; }
+.spinner {
+  width: 54px; height: 54px; border-radius: 50%;
+  border: 6px solid rgba(47, 155, 232, .2); border-top-color: #2f9be8;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+#loading .t1 { font-size: 20px; font-weight: 800; }
+#loading .t2 { font-size: 14px; color: #5b7a94; }
+
+@media (prefers-reduced-motion: reduce) {
+  .heart, #done-card, .spinner { animation: none !important; }
+  .bar > i, .step .bubble { transition: none; }
+}
