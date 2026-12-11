@@ -185,7 +185,12 @@ export function createFur({ eyeCenters}) {
             // 到 0.135 平滑恢复，避免绒毛糊住、挡住眼睛显得诡异
             float eyeDist = min( distance( vLocalPos, uEyeA ), distance( vLocalPos, uEyeB ) );
             float eyeMask = smoothstep( 0.075, 0.135, eyeDist );
-            furMask *= eyeMask;
+            // 嘴唇内缘无长毛掩码：上唇底面法线朝下，若不压短毛长，张嘴时壳层毛束会挂进嘴缝里挡住舌头
+            float lipBox = ( 1.0 - smoothstep( 0.070, 0.105, abs( vLocalPos.x ) ) )
+                         * smoothstep( 0.71, 0.75, vLocalPos.z )
+                         * ( 1.0 - smoothstep( 0.875, 0.905, vLocalPos.z ) )
+                         * ( 1.0 - smoothstep( 0.012, 0.036, abs( vLocalPos.y - 0.390 ) ) );
+            furMask *= eyeMask * ( 1.0 - 0.85 * lipBox );
             // 工具作用点附近：毛发被压伏（press）并顺受力方向倒伏（pushT），
             // 吹风时同处的飘动也更强（flutter 乘 hitFall 加成）
             float hitFall = exp( -pow( distance( vLocalPos, uHitLocal ) / 0.34, 2.0 ) );

@@ -32,21 +32,28 @@ export function createGaze({ state, camera, model}) {
     happyClose: false,
     faceBobStart: -1,
     faceLiftStart: -1, // 躺姿碰脸的抬头起点（站姿不用，幅度见渲染循环）
+    barkStart: -1,     // 程序化张嘴叫声起点
+    barkCount: 1,      // 连叫声数（1 或 2 声）
+    barkPeak: 0.34,    // 单次最大张嘴弧度
+    jawOpen: 0,        // 当前帧实际张嘴总弧度（供诊断读数）
     lookYaw: 0, lookPitch: 0,
     targetYaw: 0, targetPitch: 0, // 本帧算出的目标角（诊断钩子用）
   };
-  // 目光叠加的姿态快照：每帧在 mixer 更新后存下 Neck / Head 的纯动画
-  // 四元数，叠加目光角、渲染完立刻还原（见渲染循环里的根因说明）。
-  // 没有这一步，premultiply 的增量会被 mixer 的“值没变就不写回”
-  // 行为留下来逐帧累积，头会从进场第一秒起越转越快成陀螺。
+  // 目光与张嘴叠加的姿态快照：每帧在 mixer 更新后存下 Neck / Head / Jaw 的纯动画
+  // 四元数，叠加本帧绝对角度、渲染完立刻还原（见渲染循环里的根因说明）。
+  // 没有这一步，增量会被 mixer 的“值没变就不写回”行为留下来逐帧累积。
   const _neckBaseQ = new THREE.Quaternion();
   const _headBaseQ = new THREE.Quaternion();
+  const _jawBaseQ = new THREE.Quaternion();
   let gazeApplied = false; // 本帧是否已叠加目光角（渲染后据此还原）
+  let jawApplied = false;  // 本帧是否已叠加下颌张嘴角（渲染后据此还原）
   // 目光叠加用的四元数临时量（世界空间组合，见渲染循环里的说明）
   const _qYaw = new THREE.Quaternion(), _qPitch = new THREE.Quaternion();
   const _qWorldDelta = new THREE.Quaternion(), _qLocalDelta = new THREE.Quaternion();
   const _qParent = new THREE.Quaternion(), _qParentInv = new THREE.Quaternion();
+  const _qJaw = new THREE.Quaternion();
   const _axisUp = new THREE.Vector3(0, 1, 0);
+  const _axisLocalX = new THREE.Vector3(1, 0, 0);
   // 把一个世界空间的小旋转叠加到指定骨骼上：偏航绕世界 Y 轴、
   // 俯仰绕相机水平右轴（_pitchAxis，每帧在目光跟随处算好）。
   // 世界增量 Δ 换回骨骼局部空间是 P⁻¹·Δ·P（P = 父骨骼世界四元数，
@@ -105,14 +112,62 @@ export function createGaze({ state, camera, model}) {
   // 再加一个明确的抬头（faceLiftStart，渲染循环里走和起身抬头同一条
   // 俯仰通道，负俯仰 = 把脸抬离地面），冲脸 / 摸脸时一眼能看出来
   let lastFaceReactAt = -10;
+  // 触发张嘴叫动作：count 声连叫（每声约 0.34s 张合，间隔 0.08s），peak 为张嘴弧度
+  function triggerBark(now, count = 1, peak = 0.44) {
+    eyeCtl.barkStart = now;
+    eyeCtl.barkCount = Math.max(1, Math.min(3, count | 0));
+    eyeCtl.barkPeak = peak;
+  }
   function reactFace(now) {
     if (now - lastFaceReactAt < 0.9) return;
     lastFaceReactAt = now;
     playBark(1);
+    // 碰脸轻张嘴回应一下（露出小舌头尖，幅度比庆祝连叫柔和）
+    triggerBark(now, 1, 0.32);
     const lyingNow = state.lying || state.gettingUp;
     eyeCtl.faceCloseUntil = now + (lyingNow ? 0.85 : 0.55);
     eyeCtl.faceBobStart = now;
     if (state.lying) eyeCtl.faceLiftStart = now;
+  }
+
+  // 计算本帧期望的下颌总张嘴弧度（0=闭嘴 ~ 0.48=大张嘴汪汪）：
+  // 1) triggerBark 驱动的脉冲（碰脸、HappyJump 庆祝连叫）；
+  // 2) Bark 动画期间补齐双声“汪-汪！”与开心哈气笑脸（原 Bark clip 只在第 0.25s
+  //    微微张 16° 就合上了，2750ms 拍宝丽来快照时嘴已是闭着的；补齐第二声和开心哈气后，
+  //    叫声全程真张嘴，定格拍照也能拍到露粉舌头的开心笑脸）。
+  function computeDesiredJawOpen(t) {
+    let open = 0;
+    if (eyeCtl.barkStart >= 0) {
+      const elapsed = t - eyeCtl.barkStart;
+      const dur = 0.34, stride = 0.42;
+      const total = (eyeCtl.barkCount - 1) * stride + dur;
+      if (elapsed >= total) {
+        eyeCtl.barkStart = -1;
+      } else if (elapsed >= 0) {
+        const idx = Math.floor(elapsed / stride);
+        const localT = elapsed - idx * stride;
+        if (idx < eyeCtl.barkCount && localT < dur) {
+          const p = localT / dur;
+          // 快张慢合，更有真实狗叫爆发感
+          open = Math.max(open, eyeCtl.barkPeak * Math.pow(Math.sin(p * Math.PI), 0.68));
+        }
+      }
+    }
+    if (model.currentAnimName === 'Bark' && model.currentAnimAction) {
+      const at = model.currentAnimAction.time;
+      if (at >= 0.06 && at < 0.42) {
+        const p = (at - 0.06) / 0.36;
+        open = Math.max(open, 0.46 * Math.pow(Math.sin(p * Math.PI), 0.65));
+      } else if (at >= 0.46 && at < 0.88) {
+        const p = (at - 0.46) / 0.42;
+        open = Math.max(open, 0.41 * Math.pow(Math.sin(p * Math.PI), 0.62));
+      } else if (at >= 0.88 && at < 1.92) {
+        const fade = 1 - smoothstep(1.55, 1.92, at);
+        const pant = 0.22 + 0.05 * Math.sin((at - 0.88) * 11.0);
+        open = Math.max(open, pant * fade);
+      }
+    }
+    return THREE.MathUtils.clamp(open, 0, 0.50);
   }
 
   // 目光跟随 + 眨眼推进。headLead 由 actions 传入（起身第一阶段抬头），
@@ -210,15 +265,40 @@ export function createGaze({ state, camera, model}) {
       _neckBaseQ.copy(neckBone.quaternion);
       _headBaseQ.copy(headBone.quaternion);
       gazeApplied = true;
+      // 张嘴叫声同步带一点点欢快扬头（负俯仰 = 微微扬起鼻头）
+      const desiredJaw = computeDesiredJawOpen(t);
+      const barkHeadPerk = -0.09 * desiredJaw;
       const NECK_SHARE = 0.55;
       applyWorldDelta(neckBone, eyeCtl.lookYaw * NECK_SHARE, eyeCtl.lookPitch * NECK_SHARE);
-      applyWorldDelta(headBone, eyeCtl.lookYaw * (1 - NECK_SHARE), eyeCtl.lookPitch * (1 - NECK_SHARE) + bob + headLead + faceLift);
+      applyWorldDelta(headBone, eyeCtl.lookYaw * (1 - NECK_SHARE), eyeCtl.lookPitch * (1 - NECK_SHARE) + bob + headLead + faceLift + barkHeadPerk);
+
+      // 下颌张嘴叠加（同样走“快照纯动画姿态 -> 叠加差值 -> 渲染后还原”，防累积）：
+      // Jaw 局部 +X 轴即下颌铰链开合轴；先扣掉 Bark clip 当前帧自带的微小张角，避免双倍叠加
+      const jawBone = model.jawBone;
+      if (jawBone) {
+        const restJ = model.restPose.get('Jaw');
+        const restAngle = restJ ? 2 * Math.atan2(restJ.quaternion.x, restJ.quaternion.w) : 0.2496;
+        const curAngle = 2 * Math.atan2(jawBone.quaternion.x, jawBone.quaternion.w);
+        const clipOpen = Math.max(0, curAngle - restAngle);
+        const extraOpen = Math.max(0, desiredJaw - clipOpen);
+        eyeCtl.jawOpen = Math.max(clipOpen, desiredJaw);
+        if (extraOpen > 0.001) {
+          _jawBaseQ.copy(jawBone.quaternion);
+          jawApplied = true;
+          _qJaw.setFromAxisAngle(_axisLocalX, extraOpen);
+          jawBone.quaternion.multiply(_qJaw);
+        }
+      }
     }
   }
 
-  // 渲染完立刻把 Neck / Head 还原成本帧的纯动画姿态：目光角只活
+  // 渲染完立刻把 Neck / Head / Jaw 还原成本帧的纯动画姿态：叠加角只活
   // 在这一帧的画面里，绝不留在骨骼上被下一帧当成起点再叠一次。
   function restorePose() {
+    if (jawApplied && model.jawBone) {
+      model.jawBone.quaternion.copy(_jawBaseQ);
+      jawApplied = false;
+    }
     if (gazeApplied && model.headBone && model.neckBone) {
       model.neckBone.quaternion.copy(_neckBaseQ);
       model.headBone.quaternion.copy(_headBaseQ);
@@ -227,9 +307,9 @@ export function createGaze({ state, camera, model}) {
   }
 
   return {
-    eyeCtl, triggerBlink, reactFace, update, restorePose,
+    eyeCtl, triggerBlink, triggerBark, reactFace, update, restorePose,
     get lookState() {
-      return { yaw: eyeCtl.lookYaw, pitch: eyeCtl.lookPitch, targetYaw: eyeCtl.targetYaw, targetPitch: eyeCtl.targetPitch, gazeApplied, lying: state.lying, gettingUp: state.gettingUp};
+      return { yaw: eyeCtl.lookYaw, pitch: eyeCtl.lookPitch, targetYaw: eyeCtl.targetYaw, targetPitch: eyeCtl.targetPitch, jawOpen: eyeCtl.jawOpen, gazeApplied, lying: state.lying, gettingUp: state.gettingUp};
     },
     get faceReact() { return { lastAt: lastFaceReactAt, closeUntil: eyeCtl.faceCloseUntil, liftStart: eyeCtl.faceLiftStart};},
   };

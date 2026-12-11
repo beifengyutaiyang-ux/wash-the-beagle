@@ -3,15 +3,15 @@
 //
 // 【每帧 tick 精确顺序】（骨骼更新管线，改动前先看 README）
 //   1. mixer.update(dt)            骨骼动画推进（纯动画姿态）
-//   2. input.processPending()      至多一次蒙皮射线，命中分发 applyScrub/applyPet
-//   3. actions.update(t)           躺下变速/计时、起身两阶段
-//   4. gaze.update(...)            眨眼 + 目光角绝对量叠加到 Neck/Head（快照）
+//   2. actions.update + applyPose  躺下变速/计时 + 四肢/脚腕/脊椎自然微弯叠加（快照）
+//   3. input.processPending()      至多一次蒙皮射线（针对弯曲后真实姿态命中），分发 applyScrub/applyPet
+//   4. gaze.update(...)            眨眼 + 目光角与张嘴下颌角绝对量叠加（快照）
 //   5. 网格节流刷新（约 5Hz）       dirt/wetness 上传纹理+重算统计，查过关
 //   6. tools.updateFrame(...)      工具显隐/水管摆位
 //   7. fur.update(...)             湿度/飘动/压伏/毛长 uniforms
 //   8. scene.updateAmbient + 呼吸/重量层 + 粒子 + controls.update
 //   9. renderer.render
-//  10. gaze.restorePose()          还原 Neck/Head 纯动画姿态（防累积转圈）
+//  10. gaze.restorePose() + actions.restorePose() 逆序还原纯动画骨骼姿态（防累积）
 // actions -> gaze -> fur 的相对顺序是硬约束：actions 先定动画时间，
 // gaze 再叠加目光，fur 最后写 shader 标量；模块间只经 main 传参，
 // 不互相 import（无循环依赖，依赖图见 README）。
@@ -245,18 +245,20 @@ function completeGame() {
   state.scrubbing = false;
   sceneApi.controls.enabled = true;
   ui.refreshUI();
-  // ---- 展示动画：闭眼 + 开心跳两下 ----
+  // ---- 展示动画：闭眼 + 欢快张嘴连叫两声 + 开心跳两下 ----
   gaze.eyeCtl.happyClose = true;
   playBark(2);
+  gaze.triggerBark(clock.elapsedTime, 2, 0.45);
   model.celebrateQueue = [];
   model.playAnim('HappyJump', 0.3);
   ui.burstHearts();
-  // HappyJump 一遍约 2 秒，正好跳两下；跳完转到开心正脸，定格拍快照
+  // HappyJump 一遍约 2 秒，正好跳两下；跳完转到开心张嘴正脸，定格拍快照
   setTimeout(() => {
     gaze.eyeCtl.happyClose = false;
     gaze.eyeCtl.faceCloseUntil = clock.elapsedTime + 0.4;
     model.playAnim('Bark', 0.25);
     playBark(1);
+    gaze.triggerBark(clock.elapsedTime, 2, 0.44);
   }, 2100);
   setTimeout(() => { takeSnapshot(); }, 2750);
 }
@@ -279,6 +281,8 @@ function resetWash() {
   state.lying = false; state.gettingUp = false; state.petting = false;
   gaze.eyeCtl.happyClose = false;
   gaze.eyeCtl.faceLiftStart = -1;
+  gaze.eyeCtl.barkStart = -1;
+  actions.resetPose();
   state.wetAvgStart2 = 1; state.wetAvgStart3 = 0.62;
   state.scrub = [0, 0, 0, 0];
   state.zoneScrub = { 2: { front: 0, right: 0, back: 0, left: 0 }, 3: { front: 0, right: 0, back: 0, left: 0 } };
@@ -292,6 +296,8 @@ function enterPetMode() {
   state.mode = 'pet';
   state.lying = false; state.gettingUp = false;
   gaze.eyeCtl.happyClose = false;
+  gaze.eyeCtl.barkStart = -1;
+  actions.resetPose();
   if (model.animActions.SideLie) { model.animActions.SideLie.timeScale = 1; model.animActions.SideLie.paused = false; }
   model.playAnim('Idle', 0.35);
   ui.showPetPanel();
@@ -305,11 +311,12 @@ function animate() {
   const t = clock.elapsedTime;
   // 1. 骨骼动画推进
   if (model.mixer) model.mixer.update(dt);
-  // 2. 输入射线分发（至多一次蒙皮射线检测）
-  input.processPending();
-  // 3. 行为动作（躺下变速/计时、起身两阶段）
+  // 2. 行为动作（躺下变速/计时、起身两阶段）+ 四肢/脚腕/脊椎自然微弯叠加（快照）
   actions.update(t);
-  // 4. 眨眼 + 目光叠加（绝对量，快照在 gaze 内部）
+  actions.applyPose(t, dt);
+  // 3. 输入射线分发（至多一次蒙皮射线检测，落在微弯后的真实肢体位置上）
+  input.processPending();
+  // 4. 眨眼 + 目光与张嘴下颌角叠加（绝对量，快照在 gaze 内部）
   gaze.update({ now: t, dt, headLead: actions.headLead(t) });
   // 5. 网格节流刷新：上传纹理 + 重算清洁度/湿度 + 查过关
   if ((dirt.dirty || wetness.dirty) && t - lastCleanCheck > 0.2) {
@@ -343,8 +350,9 @@ function animate() {
   const t0 = performance.now();
   sceneApi.renderer.render(sceneApi.scene, sceneApi.camera);
   sceneApi.adaptQuality(performance.now() - t0, model.shellMeshes);
-  // 10. 还原 Neck/Head 纯动画姿态，目光角不留在骨骼上逐帧累积
+  // 10. 逆序还原 Neck/Head/Jaw 与四肢/脊椎的纯动画姿态，绝不留在骨骼上逐帧累积
   gaze.restorePose();
+  actions.restorePose();
 }
 
 /* ================= 诊断钩子（供检查/自动化读状态） ================= */
@@ -352,7 +360,7 @@ window.__beagle = {
   state,
   getCleanliness: () => state.cleanliness,
   playAnim: (name, fade) => model.playAnim(name, fade),
-  playBark,
+  playBark: (count = 1) => { playBark(count); gaze.triggerBark(clock.elapsedTime, count, 0.44); },
   reactFace: () => gaze.reactFace(clock.elapsedTime),
   reactBelly: () => actions.reactBelly(clock.elapsedTime),
   get blinkAmt() { return gaze.eyeCtl.amt; },
@@ -419,7 +427,9 @@ window.__beagleDiag = {
   get lookState() { return gaze.lookState; },
   // 最近一次碰脸反应的时刻与闭眼截止时刻：躺姿下冲脸/摸脸后应有更新
   get faceReact() { return gaze.faceReact; },
-  // 蒙皮权重修复的实测结果：焊合组数、头颈区重映射顶点数、后脑链权重
+  get liePoseBlend() { return actions.poseBlend; },
+  get jawOpen() { return gaze.eyeCtl.jawOpen; },
+  // 蒙皮权重修复的实测结果：焊合组数、头颈区重映射顶点数、后脑链权重、下颌拆分与口腔缝合边数
   get skinRemap() { return Object.assign({}, model.skinRemapInfo); },
   // 骨骼 Rest Pose 缓存是否就绪（骨名 -> 初始姿态）
   get restPoseBones() { return Array.from(model.restPose.keys()); },

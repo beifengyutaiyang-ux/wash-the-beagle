@@ -71,15 +71,15 @@ scene / tools / audio ──> three（+ addons）
 | # | 调用 | 做什么 |
 |---|------|--------|
 | 1 | `model.mixer.update(dt)` | 骨骼动画推进，得到本帧纯动画姿态 |
-| 2 | `input.processPending()` | 至多一次蒙皮射线，命中分发 `applyScrub`/`applyPet`（去泥、改湿度、工具摆位、碰脸/碰肚皮反应） |
-| 3 | `actions.update(t)` | 躺下变速、躺下计时、起身两阶段（只写动画 time/timeScale 与 state，不写骨骼四元数） |
-| 4 | `gaze.update({now, dt, headLead})` | 眨眼推进；目光角作为**绝对量**叠加到 Neck/Head，叠加前快照纯动画四元数 |
+| 2 | `actions.update(t)` + `actions.applyPose(t, dt)` | 躺下变速、躺下计时、起身两阶段；叠加四肢/脚腕/脊椎/尾巴自然微弯（叠加前快照纯动画四元数） |
+| 3 | `input.processPending()` | 至多一次蒙皮射线（针对弯曲后真实姿态命中），分发 `applyScrub`/`applyPet` |
+| 4 | `gaze.update({now, dt, headLead})` | 眨眼推进；目光角与张嘴下颌角作为**绝对量**叠加到 Neck/Head/Jaw（叠加前快照纯动画四元数） |
 | 5 | 网格节流刷新（约 5Hz） | `dirt.refresh()`/`wetness.refresh()` 上传纹理、重算统计、查过关 |
 | 6 | `tools.updateFrame(...)` | 工具显隐、水管基座摆位、水柱/准星 |
 | 7 | `fur.update({t, dt, wet, done, flutterTarget, pushTarget})` | 写 shader 标量 uniforms（湿度平滑、飘动、压伏、毛长） |
 | 8 | 环境/呼吸/重量层/粒子/`controls.update()` | 花粉云朵、dogGroup 呼吸与躺下重量偏移、粒子推进、视角阻尼 |
 | 9 | `renderer.render` + `scene.adaptQuality(...)` | 渲染；自适应画质只收壳层/关阴影，永不降像素比 |
-| 10 | `gaze.restorePose()` | 把 Neck/Head 还原成第 4 步的纯动画快照 |
+| 10 | `gaze.restorePose()` + `actions.restorePose()` | 逆序把 Jaw/Neck/Head 与四肢/脊椎还原成纯动画快照（防累积） |
 
 第 4/10 步的快照-还原不能省：Three.js 的 PropertyMixer 只在动画值变化时才写回骨骼，Idle 里 Neck 旋转全程恒定，目光增量若留在骨骼上会逐帧累积，头从进场第一秒起越转越快成陀螺（2026-12-11 实测定位）。`actions -> gaze -> fur` 的相对顺序同理：actions 先定动画时间，gaze 再叠加目光，fur 最后写 shader 标量；风力/湿度/污渍数据都经 main 以参数传入，不跨模块直读。
 
@@ -147,9 +147,11 @@ Skin joint 顺序（JOINTS_0 下标即此序）：`Root, Hips, Spine, Chest, Nec
 
 加载后运行时重写 geometry 的 skinIndex/skinWeight（底毛与壳层共用同一 geometry，改一处全生效；绑定姿态不变，权重和恒为 1）：
 
-1. **焊合**：按位置（坐标 ×10000 取整为键）把重合顶点的完整权重表取平均，皮肤先成为一整块。
-2. **头颈区重分配**：影响因子 `f = smoothstep(0.14, 0.52, pz) * smoothstep(0.02, 0.28, py)`；除耳朵/下巴（Ear.L/R、EarTip.L/R、Jaw，都是 Head 子骨骼、本就跟头走）外，把权重质量按 `headShare = smoothstep(0.30, 0.56, pz)` 平滑重分配到 Neck（1-headShare）→ Head（headShare）链上，颈根偏 Neck、头顶偏 Head、中间渐变带牵扯。
+1. **焊合（保留嘴唇开口不跨唇焊死）**：按位置（坐标 ×10000 取整为键）把重合顶点的完整权重表取平均，皮肤先成为一整块；但在嘴角前方（`z > 0.722`）识别上下唇独立 UV 壳，上唇与下颌各自内部焊合、绝不跨唇线焊死。
+2. **头颈区重分配与上下颌权重分离提纯**：影响因子 `f = smoothstep(0.14, 0.52, pz) * smoothstep(0.02, 0.28, py)`；除耳朵外把头颈权重平滑重分配到 Neck→Head 链上；同时清零上唇及两侧上垂肉误混入的 `Jaw` 权重归入 `Head`（防止张嘴时上唇像封了一块布被扯变形），并将下颌壳从嘴角铰链（`z≈0.67~0.735`）平滑提纯到 100% `Jaw`。
 3. **写回**：每顶点保留权重最大的 4 根骨骼并归一化。
+4. **3D 封闭口腔 + 粉红小舌头 + 小犬齿（`buildOralInterior`）**：沿拆分出的唇缝边缘 1:1 复刻蒙皮顶点向内缝合深色上颚/下颚及咽喉暗幕（`SkinnedMesh`，不含毛发壳层），并在绑定姿态下向 `Jaw`/`Head` 挂载 3D 粉红微卷小舌头与上下小犬齿/门牙；闭嘴时完全内藏 0 穿模，叫声/拍照开心张嘴（`gaze.js` 驱动 `Jaw` 快照叠加）时自然露出真实口腔与舌头。
+5. **侧躺/起身程序化肢体自然微弯（`actions.js` `applyPose`/`restorePose`）**：在 `SideLie` 变速之上按“快照 -> 叠加 -> 渲染后还原”叠加关节微弯——躺下时前肢先屈肘折腕、胸椎微扭先导；躺稳时上方前爪软折垂腕、上下前腿前后错开，上方后腿屈髋屈膝并微外展敞开肚皮，上耳垂落、尾巴悠闲慢摇且四肢随呼吸微动。
 
 转头因此以颈部为枢纽（gaze.js 转角 Neck 0.55 / Head 0.45），整块头皮带牵扯一起转。诊断读数在 `window.__beagleDiag.skinRemap`（焊合组数、头颈区顶点数、后脑链平均权重，修复前约 0.05、修复后接近 1）。
 

@@ -148,6 +148,8 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
   const closedEyeGroups = []; // 闭眼弧线 group（同样挂 Head 骨骼）
   let headBone = null; // Head 骨骼：承担目光跟随的小半 + 碰脸点头
   let neckBone = null; // Neck 骨骼：转头的枢纽，承担目光跟随的大半（见 gaze.js）
+  let jawBone = null;  // Jaw 骨骼：承担张嘴叫/开心哈气的下颌旋转（见 gaze.js）
+  const bones = new Map(); // 骨名 -> Bone 实例（供 actions 程序化肢体微弯快速索引）
   const shellMeshes = [];
   const dogGroup = new THREE.Group();
   dogGroup.position.y = sceneApi.PLATFORM_TOP;
@@ -215,14 +217,74 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
      离线复算：修复后 Neck 转 0.275 + Head 转 0.225（合计 0.5 rad）时，
      后脑 / 脸颊 / 头顶顶点 100% 跟动，颈部皮肤跟着轻微牵扯，
      前腿和身体位移为 0。 */
-  const skinRemapInfo = { weldedGroups: 0, zoneVerts: 0, backHeadNeckW: 0 };
-  function remapHeadSkinWeights(geo, skeleton) {
+  const skinRemapInfo = { weldedGroups: 0, zoneVerts: 0, backHeadNeckW: 0, lowerJawVerts: 0, lipSeamEdges: 0 };
+  // 按 UV 连通壳识别下颌（Lower Mandible）顶点：
+  // 模型原始网格由 148 片 UV 壳拼成，上唇底面（Shell 11742 等，法线朝下 ny<-0.65）
+  // 与下巴/下唇（Shell 12036/11221/10939/10130 等，嘴筒区最高到 y≈0.406）
+  // 本来就是沿唇线断开的独立 UV 壳！旧版之所以张嘴像“封了一块布”，是因为：
+  // 1) 自动刷权重时把上唇垂肉也刷了 ~0.8 的 Jaw 权重，上下唇一起往下扯；
+  // 2) 全身重合顶点焊合时把嘴唇开口处的上下唇顶点也焊死了；
+  // 3) 模型内部没有口腔、舌头和牙齿。
+  // 这里先按几何特征精准识别下颌 UV 壳，供后续“唇缝保留不焊死 + 上下唇权重提纯 + 缝合封闭 3D 口腔”共用。
+  function classifyLowerJawVertices(geo) {
+    const posA = geo.getAttribute('position');
+    const nrmA = geo.getAttribute('normal');
+    const indexA = geo.getIndex();
+    const count = posA.count;
+    const isLower = new Uint8Array(count);
+    if (!indexA) return isLower;
+    const parent = new Int32Array(count);
+    for (let i = 0; i < count; i++) parent[i] = i;
+    const find = (x) => {
+      while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+      return x;
+    };
+    const idxArr = indexA.array;
+    for (let t = 0; t < idxArr.length; t += 3) {
+      let ra = find(idxArr[t]), rb = find(idxArr[t + 1]);
+      if (ra !== rb) parent[rb] = ra;
+      ra = find(idxArr[t + 1]);
+      const rc = find(idxArr[t + 2]);
+      if (ra !== rc) parent[rc] = ra;
+    }
+    const stats = new Map();
+    for (let i = 0; i < count; i++) {
+      const r = find(i);
+      let s = stats.get(r);
+      if (!s) {
+        s = { minY: 999, snoutMaxY: -999, minZ: 999, maxZ: -999, sumNY: 0, cnt: 0 };
+        stats.set(r, s);
+      }
+      const py = posA.getY(i), pz = posA.getZ(i);
+      if (py < s.minY) s.minY = py;
+      if (pz > 0.68 && py > s.snoutMaxY) s.snoutMaxY = py;
+      if (pz < s.minZ) s.minZ = pz;
+      if (pz > s.maxZ) s.maxZ = pz;
+      if (nrmA) s.sumNY += nrmA.getY(i);
+      s.cnt++;
+    }
+    for (let i = 0; i < count; i++) {
+      const s = stats.get(find(i));
+      const avgNY = s.sumNY / Math.max(1, s.cnt);
+      // 嘴筒区（maxZ > 0.68）内，凡是在嘴筒段最高不超过唇线（y <= 0.408），
+      // 且向下延伸到下巴底/胸腹（minY < 0.355）或属于下唇侧沿（avgNY > -0.45）的壳，即为下颌壳
+      if (s.maxZ > 0.68 && s.snoutMaxY <= 0.408) {
+        if (s.minY < 0.355 || (s.minZ > 0.70 && avgNY > -0.45)) {
+          isLower[i] = 1;
+        }
+      }
+    }
+    return isLower;
+  }
+
+  function remapHeadSkinWeights(geo, skeleton, isLowerJaw) {
     const boneNames = skeleton.bones.map((b) => b.name);
     const NB = boneNames.length;
     const iHead = boneNames.indexOf('Head');
     const iNeck = boneNames.indexOf('Neck');
+    const iJaw = boneNames.indexOf('Jaw');
     if (iHead < 0 || iNeck < 0) return;
-    const keep = new Set(['Ear.L', 'Ear.R', 'EarTip.L', 'EarTip.R', 'Jaw'].map((n) => boneNames.indexOf(n)));
+    const keepEars = new Set(['Ear.L', 'Ear.R', 'EarTip.L', 'EarTip.R'].map((n) => boneNames.indexOf(n)));
     const posA = geo.getAttribute('position');
     const idxA = geo.getAttribute('skinIndex');
     const wA = geo.getAttribute('skinWeight');
@@ -237,10 +299,16 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
         if (b >= 0 && b < NB && w) W[i * NB + b] += w;
       }
     }
-    // 第一步：重合顶点（同位置的双生顶点）权重取平均，焊成一整块皮
+    // 第一步：重合顶点（同位置的双生顶点）权重取平均，焊成一整块皮；
+    // 【关键例外】嘴角前方（z > 0.722, y < 0.43, |x| < 0.105）的唇缝处，
+    // 上唇壳与下颌壳各自内部焊合，绝不跨上下唇焊死！嘴角后方（z <= 0.722）照常焊合作为自然嘴角铰链。
     const groups = new Map();
     for (let i = 0; i < count; i++) {
-      const k = Math.round(posA.getX(i) * 10000) + ',' + Math.round(posA.getY(i) * 10000) + ',' + Math.round(posA.getZ(i) * 10000);
+      const px = posA.getX(i), py = posA.getY(i), pz = posA.getZ(i);
+      let k = Math.round(px * 10000) + ',' + Math.round(py * 10000) + ',' + Math.round(pz * 10000);
+      if (isLowerJaw && pz > 0.722 && py < 0.43 && Math.abs(px) < 0.105) {
+        k += isLowerJaw[i] ? ':L' : ':U';
+      }
       let g = groups.get(k);
       if (!g) { g = []; groups.set(k, g); }
       g.push(i);
@@ -252,21 +320,48 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
       for (const i of g) for (let b = 0; b < NB; b++) avg[b] += W[i * NB + b] / g.length;
       for (const i of g) for (let b = 0; b < NB; b++) W[i * NB + b] = avg[b];
     }
-    // 第二步：头颈区权重向 Neck→Head 链平滑重分配（带牵扯的渐变）
+    // 第二步：头颈区权重向 Neck→Head 链平滑重分配 + 上下唇 Jaw 权重彻底分离提纯
     let backSum = 0, backN = 0;
     for (let i = 0; i < count; i++) {
       const px = posA.getX(i), py = posA.getY(i), pz = posA.getZ(i);
+      const isLow = isLowerJaw && isLowerJaw[i] === 1;
+      if (isLow && pz > 0.68) skinRemapInfo.lowerJawVerts++;
       const f = smoothstep(0.14, 0.52, pz) * smoothstep(0.02, 0.28, py);
       if (f > 0.001) {
         skinRemapInfo.zoneVerts++;
         let pool = 0;
-        for (let b = 0; b < NB; b++) if (!keep.has(b)) pool += W[i * NB + b];
+        for (let b = 0; b < NB; b++) {
+          if (keepEars.has(b)) continue;
+          // 下颌壳暂保留原 Jaw 权重（下面专门按嘴角到下巴平滑提纯），上唇/脸颊的 Jaw 混入量一律收回池子归 Head
+          if (b === iJaw && isLow) continue;
+          pool += W[i * NB + b];
+        }
         if (pool > 1e-6) {
           const headShare = smoothstep(0.30, 0.56, pz);
           for (let b = 0; b < NB; b++) {
-            if (keep.has(b)) continue;
+            if (keepEars.has(b) || (b === iJaw && isLow)) continue;
             const target = (b === iHead ? headShare : b === iNeck ? 1 - headShare : 0) * pool;
             W[i * NB + b] += (target - W[i * NB + b]) * f;
+          }
+        }
+      }
+      // 嘴筒前段上下颌精准分权：
+      // 1) 上唇、鼻头、两侧上垂肉（!isLow && pz > 0.62）：清零误刷的 Jaw 权重并转给 Head，张嘴时上唇纹丝不动不拉丝
+      if (iJaw >= 0 && !isLow && pz > 0.62 && W[i * NB + iJaw] > 0) {
+        W[i * NB + iHead] += W[i * NB + iJaw];
+        W[i * NB + iJaw] = 0;
+      }
+      // 2) 下颌与下巴（isLow && pz > 0.66 && py < 0.42）：从嘴角铰链（z≈0.67~0.735）平滑过渡到 100% Jaw，整块下巴干净张合
+      if (iJaw >= 0 && isLow && pz > 0.66 && py < 0.425) {
+        let nonEarPool = 0;
+        for (let b = 0; b < NB; b++) if (!keepEars.has(b)) nonEarPool += W[i * NB + b];
+        if (nonEarPool > 1e-6) {
+          const jawShare = smoothstep(0.67, 0.735, pz) * (1 - smoothstep(0.412, 0.435, py));
+          for (let b = 0; b < NB; b++) {
+            if (keepEars.has(b)) continue;
+            if (b === iJaw) W[i * NB + b] = nonEarPool * jawShare;
+            else if (b === iHead) W[i * NB + b] = nonEarPool * (1 - jawShare);
+            else W[i * NB + b] = 0;
           }
         }
       }
@@ -296,6 +391,196 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
     wA.needsUpdate = true;
   }
 
+  // 构建无缝封闭的 3D 口腔内壁（蒙皮网格，直接缝合在拆分后的上下唇边缘上）+ 粉色小舌头 + 小犬齿：
+  // 闭嘴时完全藏在嘴筒内部 0 穿模、唇线 0 缝隙；张嘴时露出深色口腔、粉红微卷舌头和一排小乳牙，绝不透底穿帮。
+  function buildOralInterior(furGeo, skeleton, bindMatrix, parentObj, gltfScene, headB, jawB, isLowerJaw) {
+    const boneNames = skeleton.bones.map((b) => b.name);
+    const iHead = boneNames.indexOf('Head');
+    const iJaw = boneNames.indexOf('Jaw');
+    if (iHead < 0 || iJaw < 0) return;
+
+    const posA = furGeo.getAttribute('position');
+    const idxA = furGeo.getAttribute('skinIndex');
+    const wA = furGeo.getAttribute('skinWeight');
+    const indexA = furGeo.getIndex();
+    if (!posA || !indexA) return;
+
+    const pKey = (i) => Math.round(posA.getX(i) * 10000) + ',' + Math.round(posA.getY(i) * 10000) + ',' + Math.round(posA.getZ(i) * 10000);
+    const upperKeySet = new Set();
+    const lowerKeySet = new Set();
+    for (let i = 0; i < posA.count; i++) {
+      const pz = posA.getZ(i), py = posA.getY(i);
+      if (pz > 0.705 && py < 0.44) {
+        if (isLowerJaw[i]) lowerKeySet.add(pKey(i));
+        else upperKeySet.add(pKey(i));
+      }
+    }
+    const seamKeys = new Set();
+    for (const k of lowerKeySet) if (upperKeySet.has(k)) seamKeys.add(k);
+
+    const verts = [];
+    const norms = [];
+    const sIdx = [];
+    const sWgt = [];
+    const triIdx = [];
+
+    function pushV(x, y, z, nx, ny, nz, j0, w0, j1 = 0, w1 = 0, j2 = 0, w2 = 0, j3 = 0, w3 = 0) {
+      const id = verts.length / 3;
+      verts.push(x, y, z);
+      norms.push(nx, ny, nz);
+      sIdx.push(j0, j1, j2, j3);
+      sWgt.push(w0, w1, w2, w3);
+      return id;
+    }
+    function copyMeshVert(vi, nySign) {
+      return pushV(
+        posA.getX(vi), posA.getY(vi), posA.getZ(vi),
+        0, nySign, 0.15,
+        idxA.getComponent(vi, 0), wA.getComponent(vi, 0),
+        idxA.getComponent(vi, 1), wA.getComponent(vi, 1),
+        idxA.getComponent(vi, 2), wA.getComponent(vi, 2),
+        idxA.getComponent(vi, 3), wA.getComponent(vi, 3)
+      );
+    }
+
+    const roofCenter = pushV(0, 0.402, 0.712, 0, -1, 0.2, iHead, 1);
+    const floorCenter = pushV(0, 0.372, 0.712, 0, 1, 0.2, iJaw, 1);
+
+    const arr = indexA.array;
+    let seamEdgeCount = 0;
+    for (let t = 0; t < arr.length; t += 3) {
+      const tri = [arr[t], arr[t + 1], arr[t + 2]];
+      const low = isLowerJaw[tri[0]] === 1;
+      for (let e = 0; e < 3; e++) {
+        const v0 = tri[e], v1 = tri[(e + 1) % 3];
+        const k0 = pKey(v0), k1 = pKey(v1);
+        if (k0 !== k1 && seamKeys.has(k0) && seamKeys.has(k1)) {
+          seamEdgeCount++;
+          const x0 = posA.getX(v0), y0 = posA.getY(v0), z0 = posA.getZ(v0);
+          const x1 = posA.getX(v1), y1 = posA.getY(v1), z1 = posA.getZ(v1);
+          if (!low) {
+            // 上颚顶棚：外沿 1:1 复刻上唇边缘顶点与蒙皮权重（0 缝隙），向口腔内上方拱起收拢到咽部
+            const a = copyMeshVert(v0, -1);
+            const b = copyMeshVert(v1, -1);
+            const ai = pushV(x0 * 0.46, Math.max(y0 + 0.011, 0.398), 0.718 + (z0 - 0.718) * 0.56, 0, -1, 0.15, iHead, 1);
+            const bi = pushV(x1 * 0.46, Math.max(y1 + 0.011, 0.398), 0.718 + (z1 - 0.718) * 0.56, 0, -1, 0.15, iHead, 1);
+            triIdx.push(a, b, bi, a, bi, ai, ai, bi, roofCenter);
+          } else {
+            // 下颚底托：外沿 1:1 复刻下唇边缘顶点与蒙皮权重（0 缝隙），向口腔内下方凹陷承托舌头
+            const a = copyMeshVert(v0, 1);
+            const b = copyMeshVert(v1, 1);
+            const ai = pushV(x0 * 0.46, Math.min(y0 - 0.008, 0.376), 0.718 + (z0 - 0.718) * 0.56, 0, 1, 0.15, iJaw, 1);
+            const bi = pushV(x1 * 0.46, Math.min(y1 - 0.008, 0.376), 0.718 + (z1 - 0.718) * 0.56, 0, 1, 0.15, iJaw, 1);
+            triIdx.push(a, bi, b, a, ai, bi, ai, floorCenter, bi);
+          }
+        }
+      }
+    }
+    skinRemapInfo.lipSeamEdges = seamEdgeCount;
+
+    // 咽喉与两侧腮帮暗幕：连接 Head 上颚后弧与 Jaw 下颚后弧，张嘴时随下巴自然伸展，彻底封死后方视线防穿帮
+    const ARCH_N = 14;
+    for (let s = 0; s < ARCH_N; s++) {
+      const a0 = -Math.PI * 0.52 + (s / ARCH_N) * Math.PI * 1.04;
+      const a1 = -Math.PI * 0.52 + ((s + 1) / ARCH_N) * Math.PI * 1.04;
+      const ux0 = Math.sin(a0) * 0.076, uz0 = 0.712 + (1 - Math.cos(a0)) * 0.075;
+      const ux1 = Math.sin(a1) * 0.076, uz1 = 0.712 + (1 - Math.cos(a1)) * 0.075;
+      const u0 = pushV(ux0, 0.404, uz0, -Math.sin(a0) * 0.3, 0, 1, iHead, 1);
+      const u1 = pushV(ux1, 0.404, uz1, -Math.sin(a1) * 0.3, 0, 1, iHead, 1);
+      const l0 = pushV(ux0, 0.370, uz0, -Math.sin(a0) * 0.3, 0, 1, iJaw, 1);
+      const l1 = pushV(ux1, 0.370, uz1, -Math.sin(a1) * 0.3, 0, 1, iJaw, 1);
+      triIdx.push(u0, u1, l1, u0, l1, l0);
+    }
+
+    const oralGeo = new THREE.BufferGeometry();
+    oralGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    oralGeo.setAttribute('normal', new THREE.Float32BufferAttribute(norms, 3));
+    oralGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx, 4));
+    oralGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sWgt, 4));
+    oralGeo.setIndex(triIdx);
+
+    const oralMat = new THREE.MeshStandardMaterial({
+      color: 0x4a171e,
+      roughness: 0.78,
+      metalness: 0,
+      side: THREE.DoubleSide,
+    });
+    const oralMesh = new THREE.SkinnedMesh(oralGeo, oralMat);
+    oralMesh.bind(skeleton, bindMatrix);
+    oralMesh.frustumCulled = false;
+    parentObj.add(oralMesh);
+
+    // ---- 3D 粉红小舌头（按绑定姿态局部坐标生成后 attach 到 Jaw 骨骼，随下巴张合） ----
+    const tGroup = new THREE.Group();
+    const tPos = [], tIdx = [];
+    const RINGS = 10, COLS = 9;
+    for (let r = 0; r <= RINGS; r++) {
+      const v = r / RINGS; // 0 舌根(z=0.735) -> 1 舌尖(z=0.858)
+      const z = 0.735 + v * 0.123;
+      // 舌头前半圆润收尖，整体严格收在闭嘴唇线内侧（z<=0.858, |x|<=0.030），闭嘴时绝不外露
+      const tipRound = v < 0.72 ? 1 : Math.sqrt(Math.max(0.02, 1 - Math.pow((v - 0.72) / 0.28, 2)));
+      const halfW = (0.024 + 0.007 * Math.sin(v * Math.PI * 0.8)) * tipRound;
+      const archY = 0.380 + 0.010 * Math.sin(v * Math.PI * 0.85) - (v > 0.8 ? (v - 0.8) * 0.012 : 0);
+      const thick = 0.0055 * (1 - 0.45 * v * v);
+      for (let c = 0; c <= COLS; c++) {
+        const th = (c / COLS) * Math.PI * 2; // 绕横截面一圈（上表面带浅浅的中线舌沟）
+        const cx = Math.cos(th);
+        const sy = Math.sin(th);
+        const x = cx * halfW;
+        const groove = sy > 0 ? -0.0024 * Math.max(0, 1 - cx * cx * 2.4) * sy : 0;
+        const y = archY + sy * thick + groove;
+        tPos.push(x, y, z);
+      }
+    }
+    const stride = COLS + 1;
+    for (let r = 0; r < RINGS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const a = r * stride + c, b = a + 1, d = a + stride, e = d + 1;
+        tIdx.push(a, d, b, b, d, e);
+      }
+    }
+    const tongueGeo = new THREE.BufferGeometry();
+    tongueGeo.setAttribute('position', new THREE.Float32BufferAttribute(tPos, 3));
+    tongueGeo.setIndex(tIdx);
+    tongueGeo.computeVertexNormals();
+    const tongueMat = new THREE.MeshStandardMaterial({
+      color: 0xf07c88,
+      roughness: 0.36,
+      metalness: 0,
+    });
+    tGroup.add(new THREE.Mesh(tongueGeo, tongueMat));
+
+    // 下排可爱小犬齿与门牙（随 Jaw 动）
+    const toothMat = new THREE.MeshStandardMaterial({ color: 0xfbf7ef, roughness: 0.28, metalness: 0 });
+    for (const sx of [-1, 1]) {
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.0046, 0.011, 10), toothMat);
+      fang.position.set(sx * 0.031, 0.389, 0.844);
+      fang.rotation.x = 0.12;
+      tGroup.add(fang);
+    }
+    for (let k = -1.5; k <= 1.5; k += 1) {
+      const inc = new THREE.Mesh(new THREE.SphereGeometry(0.0031, 8, 6), toothMat);
+      inc.scale.set(1, 1.25, 0.85);
+      inc.position.set(k * 0.0075, 0.391, 0.855 - Math.abs(k) * 0.0015);
+      tGroup.add(inc);
+    }
+    gltfScene.add(tGroup);
+
+    // 上排两颗小虎牙尖（随 Head 动，藏在上唇内侧，张大嘴时微微露尖）
+    const uTeethGroup = new THREE.Group();
+    for (const sx of [-1, 1]) {
+      const uFang = new THREE.Mesh(new THREE.ConeGeometry(0.0048, 0.011, 10), toothMat);
+      uFang.position.set(sx * 0.035, 0.402, 0.842);
+      uFang.rotation.x = Math.PI - 0.1;
+      uTeethGroup.add(uFang);
+    }
+    gltfScene.add(uTeethGroup);
+
+    sceneApi.scene.updateMatrixWorld(true);
+    if (jawB) jawB.attach(tGroup);
+    if (headB) headB.attach(uTeethGroup);
+  }
+
   async function load() {
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync(modelUrl);
@@ -305,15 +590,15 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
     gltf.scene.traverse((o) => { if (o.isMesh && !dogMesh) dogMesh = o; });
     if (!dogMesh) throw new Error('模型里没找到网格');
     if (!dogMesh.isSkinnedMesh || !dogMesh.skeleton) throw new Error('模型没有骨骼');
-    // 蒙皮权重修复（焊合重合顶点 + 头颈区权重重分配到 Neck→Head 链）：
+    // 蒙皮权重修复（焊合重合顶点 + 头颈区权重重分配到 Neck→Head 链 + 上下唇分离提纯）：
     // 必须在壳层毛发创建之前做——壳层与底毛共用同一 geometry，一处生效
-    remapHeadSkinWeights(dogMesh.geometry, dogMesh.skeleton);
-    // 缓存骨骼初始 Rest Pose：此刻还没播任何动画、骨骼在绑定姿态。
-    // gaze 的快照/还原、actions 的姿态判断都以动画姿态为准，restPose
-    // 是“出厂姿态”的只读基准（诊断、重置、后续 IK/程序化动作都用它，
-    // 不要往里写）。每根骨存 position/quaternion/scale 的克隆。
+    const isLowerJaw = classifyLowerJawVertices(dogMesh.geometry);
+    remapHeadSkinWeights(dogMesh.geometry, dogMesh.skeleton, isLowerJaw);
+    // 缓存骨骼初始 Rest Pose 与骨名索引：此刻还没播任何动画、骨骼在绑定姿态。
     restPose.clear();
+    bones.clear();
     for (const bone of dogMesh.skeleton.bones) {
+      bones.set(bone.name, bone);
       restPose.set(bone.name, {
         position: bone.position.clone(),
         quaternion: bone.quaternion.clone(),
@@ -334,13 +619,13 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
     gltf.scene.position.y = -bb.min.y * s;
     dogGroup.add(gltf.scene);
 
-    // ---- 骨骼动画：默认 Idle ----
-    setupAnimations(gltf);
+    headBone = gltf.scene.getObjectByName('Head');
+    if (!headBone) throw new Error('模型里没找到 Head 骨骼');
+    neckBone = gltf.scene.getObjectByName('Neck');
+    if (!neckBone) throw new Error('模型里没找到 Neck 骨骼');
+    jawBone = gltf.scene.getObjectByName('Jaw');
 
-    // ---- 真眼球：先按几何局部坐标挂在 gltf.scene 下，再 attach 到 Head 骨骼下 ----
-    // attach() 保持世界变换不变，等于把表面中心点 / 法线换算到头骨局部坐标；
-    // 之后眼球跟随头的骨骼动画（Idle 转头、叫的时候扬头）。
-    // 注意：必须在任何动画播放之前、骨骼处于静止姿态时做这一步。
+    // ---- 真眼球 + 3D 口腔/舌头/小犬齿：必须在播任何动画之前、骨骼处于绑定姿态时 attach ----
     for (const eye of EYES) {
       const g = makeEyeball(eye);
       gltf.scene.add(g);
@@ -349,13 +634,13 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
       gltf.scene.add(cg);
       closedEyeGroups.push(cg);
     }
-    headBone = gltf.scene.getObjectByName('Head');
-    if (!headBone) throw new Error('模型里没找到 Head 骨骼');
-    neckBone = gltf.scene.getObjectByName('Neck');
-    if (!neckBone) throw new Error('模型里没找到 Neck 骨骼');
     sceneApi.scene.updateMatrixWorld(true);
     for (const g of eyeGroups) headBone.attach(g);
     for (const g of closedEyeGroups) headBone.attach(g);
+    buildOralInterior(furGeo, dogMesh.skeleton, dogMesh.bindMatrix, dogMesh.parent, gltf.scene, headBone, jawBone, isLowerJaw);
+
+    // ---- 骨骼动画：默认 Idle ----
+    setupAnimations(gltf);
 
     const furMat = Array.isArray(dogMesh.material) ? dogMesh.material[0] : dogMesh.material;
     // ---- 先把贴图上画的旧眼睛重绘成毛色（必须在壳层毛发创建之前，
@@ -403,10 +688,11 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
 
   return {
     load, playAnim, setAnimFinishedHandler,
-    dogGroup, eyeGroups, closedEyeGroups, shellMeshes, restPose, skinRemapInfo,
+    dogGroup, eyeGroups, closedEyeGroups, shellMeshes, restPose, bones, skinRemapInfo,
     get dogMesh() { return dogMesh;},
     get headBone() { return headBone;},
     get neckBone() { return neckBone;},
+    get jawBone() { return jawBone;},
     get mixer() { return mixer;},
     get animActions() { return animActions;},
     get currentAnimName() { return currentAnimName;},
