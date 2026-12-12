@@ -1,12 +1,12 @@
 // actions.js —— 行为动作：碰右侧肚皮两阶段侧躺（站立 -> 趴下 -> 侧翻）与两阶段起身、
 // 重量回弹层、动画 finished 收尾。
 //
-// 骨骼映射（beagle.glb，26 根骨骼）：
+// 骨骼映射（Three.js GLTFLoader 会经 PropertyBinding.sanitizeNodeName 去掉节点名中的 '.'）：
 // - root / pelvis：Root（控制整体 Y 高度与绕 rollAxis 侧翻）、Hips / Spine / Chest（躯干微蜷）
-// - legs：FrontThigh.{L,R} -> FrontShin.{L,R} -> FrontPaw.{L,R}、
-//         RearThigh.{L,R}  -> RearShin.{L,R}  -> RearPaw.{L,R}（四肢弯曲折叠与悬空腿微弯下垂）
+// - legs：FrontThigh{L,R} -> FrontShin{L,R} -> FrontPaw{L,R}、
+//         RearThigh{L,R}  -> RearShin{L,R}  -> RearPaw{L,R}（四肢弯曲折叠与悬空腿微弯下垂）
 // - neck / head：Neck、Head（趴下与侧躺时自然放低贴近地面）
-// - ears：Ear.{L,R}、EarTip.{L,R}（侧躺时上方耳向贴地一侧微垂、贴地耳顺草坪展平）
+// - ears：Ear{L,R}、EarTip{L,R}（侧躺时上方耳向贴地一侧微垂、贴地耳顺草坪展平）
 // - tail：Tail1、Tail2、Tail3（躺稳后轻柔摇尾）
 //
 // 每帧在 mixer.update(dt) 之后按“快照当前骨骼姿态 -> 按阶段从 Idle/RestPose 插值叠加 ->
@@ -27,7 +27,7 @@ const LIE_ANIM_CONFIG = {
   rollDuration: 0.6,      // 第二阶段：趴下 -> 侧翻
   
   // 空间参数（如果穿模或翻反了，只改这里）
-  proneOffsetY: -0.35,    // 趴下时根节点下降的相对高度（确保肚皮贴地、不穿模）
+  proneOffsetY: -0.40,    // 趴下时根节点下降的相对高度（确保肚皮与折叠四肢贴地、不穿模）
   rollAxis: 'z',          // 侧翻旋转轴（通常是 'z' 或 'x'，视模型朝向而定）
   rollAngleDeg: 85,       // 侧翻角度（正负号决定往左翻还是往右翻）
   
@@ -37,7 +37,7 @@ const LIE_ANIM_CONFIG = {
   headDropAngle: 15       // 侧躺时头部贴近地面的微调角度
 };
 
-// 实际骨骼节点映射表（按 beagle.glb 骨架名称）
+// 实际骨骼节点映射表（GLTFLoader 加载后节点名中的 '.' 已被去除）
 const BONE_MAP = {
   root: 'Root',
   pelvis: 'Hips',
@@ -45,17 +45,17 @@ const BONE_MAP = {
   neck: 'Neck',
   head: 'Head',
   ears: {
-    L: { base: 'Ear.L', tip: 'EarTip.L' },
-    R: { base: 'Ear.R', tip: 'EarTip.R' },
+    L: { base: 'EarL', tip: 'EarTipL' },
+    R: { base: 'EarR', tip: 'EarTipR' },
   },
   legs: {
     L: {
-      front: ['FrontThigh.L', 'FrontShin.L', 'FrontPaw.L'],
-      rear: ['RearThigh.L', 'RearShin.L', 'RearPaw.L'],
+      front: ['FrontThighL', 'FrontShinL', 'FrontPawL'],
+      rear: ['RearThighL', 'RearShinL', 'RearPawL'],
     },
     R: {
-      front: ['FrontThigh.R', 'FrontShin.R', 'FrontPaw.R'],
-      rear: ['RearThigh.R', 'RearShin.R', 'RearPaw.R'],
+      front: ['FrontThighR', 'FrontShinR', 'FrontPawR'],
+      rear: ['RearThighR', 'RearShinR', 'RearPawR'],
     },
   },
   tail: ['Tail1', 'Tail2', 'Tail3'],
@@ -100,9 +100,33 @@ export function createActions({ state, model, now }) {
     poseBlend = 0;
   }
 
+  let bonesLogged = false;
+  function resolveBoneKey(name) {
+    if (!model.bones) return null;
+    if (model.bones.has(name)) return name;
+    const stripped = name.replace(/\./g, '');
+    if (model.bones.has(stripped)) return stripped;
+    return null;
+  }
+
+  function logBoneBindingsOnce() {
+    if (bonesLogged || !model.bones || model.bones.size === 0) return;
+    bonesLogged = true;
+    const allBones = Array.from(model.bones.keys());
+    const legBones = {
+      frontL: BONE_MAP.legs.L.front.map((n) => model.bones.get(resolveBoneKey(n)) || null),
+      frontR: BONE_MAP.legs.R.front.map((n) => model.bones.get(resolveBoneKey(n)) || null),
+      rearL:  BONE_MAP.legs.L.rear.map((n) => model.bones.get(resolveBoneKey(n)) || null),
+      rearR:  BONE_MAP.legs.R.rear.map((n) => model.bones.get(resolveBoneKey(n)) || null),
+    };
+    console.info('[LieSide] Skeleton Bone names:', allBones);
+    console.info('[LieSide] Leg bones resolved:', legBones);
+  }
+
   function reactBelly(t) {
     if (state.lying || state.gettingUp || state.mode === 'showcase') return;
     if (model.currentAnimName !== 'Idle') return;
+    logBoneBindingsOnce();
     state.lying = true;
     state.gettingUp = false;
     lieDownAt = t;
@@ -186,8 +210,9 @@ export function createActions({ state, model, now }) {
 
   // 快照当前帧动画骨骼后，从当前 Idle 姿态平滑插值到 restPose * 程序化偏移
   function blendBoneFromRest(name, rx, ry, rz, blendWeight) {
-    const bone = model.bones && model.bones.get(name);
-    const rest = model.restPose && model.restPose.get(name);
+    const key = resolveBoneKey(name);
+    const bone = key ? model.bones.get(key) : null;
+    const rest = key ? model.restPose.get(key) : null;
     if (!bone || !rest) return;
     if (!_savedQuats.has(bone)) {
       _savedQuats.set(bone, bone.quaternion.clone());
@@ -210,11 +235,11 @@ export function createActions({ state, model, now }) {
     const lerp = THREE.MathUtils.lerp;
 
     // 阶段缓动曲线：
-    // - 趴下段四肢略早于根节点沉身启动折叠，避免半途爪尖穿地
+    // - 趴下段四肢先启动折叠（sin ease-out），根节点随后沉身（pow ease-in），确保腿先弯、身体再降
     // - 侧翻段后半程再放松舒展贴地腿与悬空腿，避免翻身半途脚爪扫穿草坪
     const crouchEase = smoothstep(0, 1, curCrouchP);
     const legCrouch = Math.sin(curCrouchP * Math.PI * 0.5);
-    const rootDrop = Math.pow(crouchEase, 1.8);
+    const rootDrop = Math.pow(crouchEase, 2.2);
 
     const rollEase = smoothstep(0, 1, curRollP);
     const rollRelax = smoothstep(0.35, 1, rollEase);
@@ -244,7 +269,7 @@ export function createActions({ state, model, now }) {
     const brLag = Math.sin(t * 1.8 - 0.55) * settle;
     const wag = Math.sin(t * 2.9) * settle;
 
-    // 1. Root 高度与躯干滚转（站立->趴下下降 proneOffsetY，侧翻中段微抬防爪穿地、落稳后再贴实草面）
+    // 1. Root 高度与躯干滚转（站立->趴下延迟下降 proneOffsetY，侧翻中段微抬防爪穿地、落稳后再贴实草面）
     const rootBone = model.bones.get(BONE_MAP.root);
     const rootRest = model.restPose.get(BONE_MAP.root);
     if (rootBone && rootRest) {
@@ -255,9 +280,8 @@ export function createActions({ state, model, now }) {
       } else {
         _savedQuats.get(rootBone).copy(rootBone.quaternion);
       }
-      const sideSettle = -0.10 * smoothstep(0.5, 1, rollEase) + 0.14 * rollArc;
-      const targetY = rootRest.position.y + LIE_ANIM_CONFIG.proneOffsetY * rootDrop + sideSettle;
-      rootBone.position.y = lerp(rootBone.position.y, targetY, crouchEase);
+      const sideSettle = -0.06 * smoothstep(0.5, 1, rollEase) + 0.14 * rollArc;
+      rootBone.position.y = rootRest.position.y + LIE_ANIM_CONFIG.proneOffsetY * rootDrop + sideSettle;
 
       _rootEuler.set(0, 0, 0);
       _rootEuler[rollAxis] = rollRad * rollEase;
@@ -267,44 +291,44 @@ export function createActions({ state, model, now }) {
     }
 
     // 2. 骨盆与脊椎：趴下微屈、侧躺顺地面微蜷舒展
-    blendBoneFromRest(BONE_MAP.pelvis, 0.02 * crouchEase, 0, -0.02 * rollSign * rollEase, crouchEase);
-    blendBoneFromRest(BONE_MAP.spine[0], 0.05 * crouchEase, 0, -0.04 * rollSign * rollEase, crouchEase);
-    blendBoneFromRest(BONE_MAP.spine[1], 0.06 * crouchEase, 0.04 * rollSign * rollEase, -0.04 * rollSign * rollEase, crouchEase);
+    blendBoneFromRest(BONE_MAP.pelvis, 0.02, 0, -0.02 * rollSign * rollEase, crouchEase);
+    blendBoneFromRest(BONE_MAP.spine[0], 0.05, 0, -0.04 * rollSign * rollEase, crouchEase);
+    blendBoneFromRest(BONE_MAP.spine[1], 0.06, 0.04 * rollSign * rollEase, -0.04 * rollSign * rollEase, crouchEase);
 
-    // 3. 四肢弯曲折叠与侧躺舒展：
+    // 3. 四肢弯曲折叠与侧躺舒展（用 legCrouch 驱动 slerp 权重，确保腿先弯、身体再降）：
     // - 第一阶段（趴下）：四肢同步向前收大腿、向后折叠小腿、微收脚腕
     // - 第二阶段（侧翻）：悬在上方两条腿（upperLegs）放松为 upperLegRelaxAngle 微弯下垂；
     //   贴地两条腿（lowerLegs）翻滚过半后顺势前后舒展贴草
-    const uFrontThighX = lerp(-1.10 * foldRad, -0.85 * relaxRad, rollRelax) * legCrouch;
-    const uFrontShinX  = lerp( 2.05 * foldRad,  1.35 * relaxRad, rollRelax) * legCrouch + 0.024 * br;
-    const uFrontPawX   = lerp( 0.45 * foldRad,  0.95 * relaxRad, rollRelax) * legCrouch + 0.034 * brLag;
-    blendBoneFromRest(upperLegs.front[0], uFrontThighX, 0, rollSign * 0.70 * relaxRad * rollRelax, crouchEase);
-    blendBoneFromRest(upperLegs.front[1], uFrontShinX,  0, 0, crouchEase);
-    blendBoneFromRest(upperLegs.front[2], uFrontPawX,   0, 0, crouchEase);
+    const uFrontThighX = lerp(-1.10 * foldRad, -0.85 * relaxRad, rollRelax);
+    const uFrontShinX  = lerp( 2.05 * foldRad,  1.35 * relaxRad, rollRelax) + 0.024 * br;
+    const uFrontPawX   = lerp( 0.45 * foldRad,  0.95 * relaxRad, rollRelax) + 0.034 * brLag;
+    blendBoneFromRest(upperLegs.front[0], uFrontThighX, 0, rollSign * 0.70 * relaxRad * rollRelax, legCrouch);
+    blendBoneFromRest(upperLegs.front[1], uFrontShinX,  0, 0, legCrouch);
+    blendBoneFromRest(upperLegs.front[2], uFrontPawX,   0, 0, legCrouch);
 
-    const lFrontThighX = lerp(-1.10 * foldRad, -0.60 * foldRad, rollRelax) * legCrouch;
-    const lFrontShinX  = lerp( 2.05 * foldRad,  0.95 * foldRad, rollRelax) * legCrouch + 0.014 * br;
-    const lFrontPawX   = lerp( 0.45 * foldRad,  0.45 * relaxRad, rollRelax) * legCrouch;
-    blendBoneFromRest(lowerLegs.front[0], lFrontThighX, 0, -rollSign * (0.25 * relaxRad * rollRelax + 0.30 * rollArc), crouchEase);
-    blendBoneFromRest(lowerLegs.front[1], lFrontShinX,  0, 0, crouchEase);
-    blendBoneFromRest(lowerLegs.front[2], lFrontPawX,   0, 0, crouchEase);
+    const lFrontThighX = lerp(-1.10 * foldRad, -0.60 * foldRad, rollRelax);
+    const lFrontShinX  = lerp( 2.05 * foldRad,  0.95 * foldRad, rollRelax) + 0.014 * br;
+    const lFrontPawX   = lerp( 0.45 * foldRad,  0.45 * relaxRad, rollRelax);
+    blendBoneFromRest(lowerLegs.front[0], lFrontThighX, 0, -rollSign * (0.25 * relaxRad * rollRelax + 0.30 * rollArc), legCrouch);
+    blendBoneFromRest(lowerLegs.front[1], lFrontShinX,  0, 0, legCrouch);
+    blendBoneFromRest(lowerLegs.front[2], lFrontPawX,   0, 0, legCrouch);
 
-    const uRearThighX = lerp(-1.10 * foldRad, -1.00 * relaxRad, rollRelax) * legCrouch;
-    const uRearShinX  = lerp( 2.05 * foldRad,  1.50 * relaxRad, rollRelax) * legCrouch + 0.022 * br;
-    const uRearPawX   = lerp( 0.40 * foldRad, -0.35 * relaxRad, rollRelax) * legCrouch + 0.026 * brLag;
-    blendBoneFromRest(upperLegs.rear[0], uRearThighX, 0, rollSign * 0.45 * relaxRad * rollRelax, crouchEase);
-    blendBoneFromRest(upperLegs.rear[1], uRearShinX,  0, 0, crouchEase);
-    blendBoneFromRest(upperLegs.rear[2], uRearPawX,   0, 0, crouchEase);
+    const uRearThighX = lerp(-1.10 * foldRad, -1.00 * relaxRad, rollRelax);
+    const uRearShinX  = lerp( 2.05 * foldRad,  1.50 * relaxRad, rollRelax) + 0.022 * br;
+    const uRearPawX   = lerp( 0.40 * foldRad, -0.35 * relaxRad, rollRelax) + 0.026 * brLag;
+    blendBoneFromRest(upperLegs.rear[0], uRearThighX, 0, rollSign * 0.45 * relaxRad * rollRelax, legCrouch);
+    blendBoneFromRest(upperLegs.rear[1], uRearShinX,  0, 0, legCrouch);
+    blendBoneFromRest(upperLegs.rear[2], uRearPawX,   0, 0, legCrouch);
 
-    const lRearThighX = lerp(-1.10 * foldRad, -0.45 * foldRad, rollRelax) * legCrouch;
-    const lRearShinX  = lerp( 2.05 * foldRad,  0.80 * foldRad, rollRelax) * legCrouch;
-    const lRearPawX   = lerp( 0.40 * foldRad, -0.25 * relaxRad, rollRelax) * legCrouch;
-    blendBoneFromRest(lowerLegs.rear[0], lRearThighX, 0, -rollSign * (0.20 * relaxRad * rollRelax + 0.30 * rollArc), crouchEase);
-    blendBoneFromRest(lowerLegs.rear[1], lRearShinX,  0, 0, crouchEase);
-    blendBoneFromRest(lowerLegs.rear[2], lRearPawX,   0, 0, crouchEase);
+    const lRearThighX = lerp(-1.10 * foldRad, -0.45 * foldRad, rollRelax);
+    const lRearShinX  = lerp( 2.05 * foldRad,  0.80 * foldRad, rollRelax);
+    const lRearPawX   = lerp( 0.40 * foldRad, -0.25 * relaxRad, rollRelax);
+    blendBoneFromRest(lowerLegs.rear[0], lRearThighX, 0, -rollSign * (0.20 * relaxRad * rollRelax + 0.30 * rollArc), legCrouch);
+    blendBoneFromRest(lowerLegs.rear[1], lRearShinX,  0, 0, legCrouch);
+    blendBoneFromRest(lowerLegs.rear[2], lRearPawX,   0, 0, legCrouch);
 
     // 4. Neck / Head：趴下时低头，侧躺时向贴地一侧自然放低
-    const headPitch = lerp(0.55 * headDropRad, 0.25 * headDropRad, rollEase) * crouchEase;
+    const headPitch = lerp(0.55 * headDropRad, 0.25 * headDropRad, rollEase);
     const headSideYaw = -rollSign * 0.55 * headDropRad * rollEase;
     const headSideRoll = rollSign * 0.45 * headDropRad * rollEase;
     blendBoneFromRest(BONE_MAP.neck, headPitch, headSideYaw, headSideRoll, crouchEase);
