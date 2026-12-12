@@ -35,7 +35,7 @@ const state = {
   done: false,
   mode: 'wash',          // 'wash' 洗澡 / 'showcase' 结尾展示 / 'pet' 抚摸
   lying: false,          // 是否正侧躺露肚皮
-  gettingUp: false,      // 是否正在播起身（SideLie 倒放）
+  gettingUp: false,      // 是否正在播起身（StandUp）
   petting: false,        // 抚摸模式下是否按住在摸
   washStartAt: 0,        // 本轮洗澡开始时刻（照片上写用时）
   wet: 0,                // 0 干爽 ~ 1 湿透
@@ -233,6 +233,7 @@ function checkStepDone() {
     state.step = 3;
     // 吹干步不清网格：毛巾留下的半干原样带进来，吹风机逐块吹到 0
     state.wetAvgStart3 = state.wet;
+    if (state.lying) actions.startGetUp();
     model.playAnim('Idle', 0.45); // 回站立
     ui.refreshUI();
   } else if (state.step === 3 && stepGateMet()) {
@@ -243,6 +244,11 @@ function completeGame() {
   state.done = true;
   state.mode = 'showcase';
   state.scrubbing = false;
+  if (state.lying || state.gettingUp) {
+    state.lying = false;
+    state.gettingUp = false;
+    actions.resetPose();
+  }
   sceneApi.controls.enabled = true;
   ui.refreshUI();
   // ---- 展示动画：闭眼 + 欢快张嘴连叫两声 + 开心跳两下 ----
