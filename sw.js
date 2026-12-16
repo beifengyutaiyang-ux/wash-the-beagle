@@ -1,7 +1,7 @@
 // sw.js —— 轻量静态资源缓存：
 // - 重型资产（beagle.glb / three.js 引擎 / 音频）采用「缓存优先 + 后台静默更新」，二次打开几乎秒进；
 // - 轻量代码（index.html / style.css / app.bundle.js）采用「网络优先 + 断网缓存兜底」，确保每次发版即时生效。
-const CACHE_NAME = 'wash-beagle-v1';
+const CACHE_NAME = 'wash-beagle-v2';
 
 const HEAVY_RE = /\/assets\/(?:beagle\.glb|vendor\/|audio\/)/;
 const CODE_RE = /(?:\/$|\/index\.html$|\/assets\/(?:style\.css|app\.bundle\.js)$)/;
