@@ -29,6 +29,7 @@ export function createGaze({ state, camera, model}) {
     nextBlinkAt: 2.5,
     blinkStart: -1,
     faceCloseUntil: -1,
+    faceHold: false,   // 交互点持续停留在脸上时保持闭眼（离开脸部或松手再睁眼）
     happyClose: false,
     faceBobStart: -1,
     faceLiftStart: -1, // 躺姿碰脸的抬头起点（站姿不用，幅度见渲染循环）
@@ -83,37 +84,39 @@ export function createGaze({ state, camera, model}) {
       eyeCtl.nextBlinkAt = now + 2.2 + Math.random() * 2.8;
     }
     let target = 0;
-    if (eyeCtl.happyClose) target = 1;
+    if (eyeCtl.happyClose || eyeCtl.faceHold) target = 1;
     else if (now < eyeCtl.faceCloseUntil) target = 1;
     else if (eyeCtl.blinkStart >= 0) {
       const p = (now - eyeCtl.blinkStart) / BLINK_DUR;
       if (p >= 1) eyeCtl.blinkStart = -1;
       else target = Math.sin(p * Math.PI); // 闭-睁一个正弦来回
     }
-    const speed = target > eyeCtl.amt ? 14 : 10;
+    const speed = target > eyeCtl.amt ? 15 : 11;
     eyeCtl.amt += (target - eyeCtl.amt) * Math.min(1, dt * speed);
     if (Math.abs(target - eyeCtl.amt) < 0.002) eyeCtl.amt = target;
     const amt = eyeCtl.amt;
+
+    // 单一层自然闭眼笑颜过渡：
+    // amt 0 -> 0.50 时黑眼球平滑收拢消失（>=0.52 完全隐藏，绝不留底下那条压扁黑横杠产生双层重影）；
+    // amt 0.30 -> 0.85 时贴合眼窝的单层柔和弯月笑眼无缝显现并舒展。
+    const eyeOpenFrac = 1 - smoothstep(0.0, 0.52, amt);
     for (const g of eyeGroups) {
       const ball = g.userData.ball, glint = g.userData.glint;
-      if (ball) ball.scale.set(1, Math.max(0.08, 1 - amt * 0.94), 1);
-      if (glint) glint.visible = amt < 0.35;
+      g.visible = eyeOpenFrac > 0.02;
+      if (ball) ball.scale.set(1, Math.max(0.01, eyeOpenFrac), Math.max(0.15, 0.35 + 0.65 * eyeOpenFrac));
+      if (glint) glint.visible = amt < 0.28;
     }
+    const smileOpacity = smoothstep(0.30, 0.82, amt);
     for (const g of closedEyeGroups) {
       const m = g.userData.arcMat;
-      g.visible = amt > 0.3;
-      if (m) m.opacity = THREE.MathUtils.clamp((amt - 0.3) / 0.7, 0, 1);
-      const sc = 0.7 + 0.3 * amt;
-      g.scale.set(sc, sc, sc);
+      g.visible = smileOpacity > 0.01;
+      if (m) m.opacity = smileOpacity;
+      const sx = 0.86 + 0.14 * smileOpacity;
+      const sy = 0.55 + 0.45 * smileOpacity;
+      g.scale.set(sx, sy, 1);
     }
   }
-  // 碰脸反应：闭眼 + 头部起伏（无声、无气泡；冷却 0.9 秒，避免拖动时连环触发）。
-  // 躺姿下同样触发（applyScrub / applyPet 的碰脸判定走绑定姿态坐标，
-  // 不分站姿躺姿）：但躺着时头贴地侧放，站姿那 0.1 rad 的点头几乎
-  // 看不出来，等于没反应。所以躺姿下单独加强：闭眼拉长到 0.85 秒，
-  // 再加一个明确的抬头（faceLiftStart，渲染循环里走和起身抬头同一条
-  // 俯仰通道，负俯仰 = 把脸抬离地面），冲脸 / 摸脸时一眼能看出来
-  let lastFaceReactAt = -10;
+  let lastFaceBarkAt = -10;
   // 触发张嘴叫动作：count 声连叫（每声约 0.34s 张合，间隔 0.08s），peak 为张嘴弧度
   function triggerBark(now, count = 1, peak = 0.44) {
     eyeCtl.barkStart = now;
@@ -126,14 +129,23 @@ export function createGaze({ state, camera, model}) {
     eyeCtl.howlDur = Math.max(1.2, dur);
     eyeCtl.barkStart = -1;
   }
+  // 交互点停留在脸上时持续保持闭眼；离开脸部或松手后释放
+  function setFaceHold(holding, now = 0) {
+    const next = !!holding;
+    if (eyeCtl.faceHold && !next && now > 0) {
+      eyeCtl.faceCloseUntil = Math.max(eyeCtl.faceCloseUntil, now + 0.12);
+    }
+    eyeCtl.faceHold = next;
+  }
+  // 刚碰到脸那一次的反馈：张嘴叫一声 + 轻点头/躺姿抬头 + 闭眼（仅进入瞬间触发叫声，持续停留在脸上不重复叫）
   function reactFace(now) {
-    if (now - lastFaceReactAt < 0.9) return false;
-    lastFaceReactAt = now;
-    playBark(1);
-    // 碰脸轻张嘴回应一下（露出小舌头尖，幅度比庆祝连叫柔和）
-    triggerBark(now, 1, 0.32);
+    eyeCtl.faceHold = true;
     const lyingNow = state.lying || state.gettingUp;
-    eyeCtl.faceCloseUntil = now + (lyingNow ? 0.85 : 0.55);
+    eyeCtl.faceCloseUntil = Math.max(eyeCtl.faceCloseUntil, now + (lyingNow ? 0.65 : 0.38));
+    if (now - lastFaceBarkAt < 0.42) return false;
+    lastFaceBarkAt = now;
+    playBark(1);
+    triggerBark(now, 1, 0.34);
     eyeCtl.faceBobStart = now;
     if (state.lying) eyeCtl.faceLiftStart = now;
     return true;
@@ -349,10 +361,10 @@ export function createGaze({ state, camera, model}) {
   }
 
   return {
-    eyeCtl, triggerBlink, triggerBark, triggerHowl, reactFace, update, restorePose,
+    eyeCtl, triggerBlink, triggerBark, triggerHowl, setFaceHold, reactFace, update, restorePose,
     get lookState() {
       return { yaw: eyeCtl.lookYaw, pitch: eyeCtl.lookPitch, targetYaw: eyeCtl.targetYaw, targetPitch: eyeCtl.targetPitch, jawOpen: eyeCtl.jawOpen, gazeApplied, lying: state.lying, gettingUp: state.gettingUp};
     },
-    get faceReact() { return { lastAt: lastFaceReactAt, closeUntil: eyeCtl.faceCloseUntil, liftStart: eyeCtl.faceLiftStart};},
+    get faceReact() { return { lastAt: lastFaceBarkAt, closeUntil: eyeCtl.faceCloseUntil, hold: eyeCtl.faceHold, liftStart: eyeCtl.faceLiftStart};},
   };
 }

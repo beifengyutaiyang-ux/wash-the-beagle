@@ -1,106 +1,153 @@
-// ui.js —— DOM 界面：顶部一体化轻盈 HUD（三步自由切换工具徽章 + 独立环形进度 +
-// 音频开关 + 内嵌清洁度/湿度与四面参考进度）、完成弹层、抚摸浮条、加载层、爱心与分享。
+// ui.js —— DOM 界面：顶部极简阶段百分比胶囊、中上部启动引导气泡、左下视角复位、
+// 右下独立音乐/音效开关、底部拆分式立体工具选择坞、完成弹层、抚摸浮条与爱心。
 // 只读 state 与注入的进度读数，不写玩法状态；按钮点击经回调通知 main。
-
-const RING_CIRC = 2 * Math.PI * 28; // 半径 28 的圆环周长 ≈ 175.93
 
 export function createUI({
   state,
-  STEP_NAMES,
   getStepProgress,
   isStepDone,
   isZoneDone,
   onSelectStep,
-  onToggleAudio,
-  getMuted,
+  onResetView,
+  onToggleBgm,
+  onToggleSfx,
+  getBgmMuted,
+  getSfxMuted,
   onReset,
   onPet,
 }) {
   const $ = (id) => document.getElementById(id);
 
-  // 点击顶部任意工具徽章（冲洗 / 擦干 / 吹干）即可随时切换，不冒泡外泄给画布
-  for (let s = 1; s <= 3; s++) {
-    const btn = $('step-' + s);
-    if (btn) {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (onSelectStep) onSelectStep(s);
-      });
-    }
+  function triggerToolPop(step) {
+    const btn = $('tool-' + step);
+    if (!btn) return;
+    btn.classList.remove('pop');
+    void btn.offsetWidth;
+    btn.classList.add('pop');
   }
 
-  const audioBtn = $('audio-btn');
-  function syncAudioBtn() {
-    if (!audioBtn || !getMuted) return;
-    const m = !!getMuted();
-    audioBtn.classList.toggle('muted', m);
-    audioBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
-    audioBtn.title = m ? '开启音乐与音效' : '静音音乐与音效';
-  }
-  if (audioBtn) {
-    audioBtn.addEventListener('click', (e) => {
+  // 顶部阶段小框与底部工具卡片均支持随时切换步骤，带弹性选择反馈
+  for (let s = 1; s <= 3; s++) {
+    const stepEl = $('step-' + s);
+    const toolEl = $('tool-' + s);
+    const onPick = (e) => {
       e.stopPropagation();
-      if (onToggleAudio) onToggleAudio();
-      syncAudioBtn();
+      if (onSelectStep) onSelectStep(s);
+      triggerToolPop(s);
+    };
+    if (stepEl) stepEl.addEventListener('click', onPick);
+    if (toolEl) toolEl.addEventListener('click', onPick);
+  }
+
+  const viewBtn = $('view-reset-btn');
+  if (viewBtn) {
+    viewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (onResetView) onResetView();
     });
-    syncAudioBtn();
+  }
+
+  const bgmBtn = $('bgm-btn');
+  const sfxBtn = $('sfx-btn');
+  function syncAudioBtns() {
+    if (bgmBtn && getBgmMuted) {
+      const m = !!getBgmMuted();
+      bgmBtn.classList.toggle('muted', m);
+      bgmBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+    }
+    if (sfxBtn && getSfxMuted) {
+      const m = !!getSfxMuted();
+      sfxBtn.classList.toggle('muted', m);
+      sfxBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+    }
+  }
+  if (bgmBtn) {
+    bgmBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (onToggleBgm) onToggleBgm();
+      syncAudioBtns();
+    });
+  }
+  if (sfxBtn) {
+    sfxBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (onToggleSfx) onToggleSfx();
+      syncAudioBtns();
+    });
+  }
+  syncAudioBtns();
+
+  // 启动游戏时屏幕中上部依次弹出两条操作引导对话框
+  let guideTimers = [];
+  function clearGuideTimers() {
+    for (const id of guideTimers) clearTimeout(id);
+    guideTimers = [];
+  }
+  function showStartupGuide() {
+    clearGuideTimers();
+    const toast = $('guide-toast');
+    const textEl = $('guide-text');
+    if (!toast || !textEl) return;
+
+    const showMsg = (msg, stepTag) => {
+      textEl.textContent = msg;
+      toast.setAttribute('data-step', String(stepTag));
+      toast.classList.add('show');
+    };
+    const hideMsg = () => { toast.classList.remove('show'); };
+
+    // 第一条：按住屏幕，把泥巴冲掉
+    guideTimers.push(setTimeout(() => showMsg('按住屏幕，把泥巴冲掉', 1), 360));
+    guideTimers.push(setTimeout(() => hideMsg(), 3600));
+    // 第二条：双指拖动屏幕改变视角
+    guideTimers.push(setTimeout(() => showMsg('双指拖动屏幕改变视角', 2), 4000));
+    guideTimers.push(setTimeout(() => hideMsg(), 7400));
   }
 
   function refreshUI() {
     for (let s = 1; s <= 3; s++) {
-      const el = $('step-' + s);
-      const ring = $('ring-' + s);
-      const subPct = $('sub-pct-' + s);
+      const stepEl = $('step-' + s);
+      const numEl = $('stage-num-' + s);
+      const pctEl = $('sub-pct-' + s);
+      const toolEl = $('tool-' + s);
       const frac = state.done ? 1 : getStepProgress(s);
+      const pct = Math.round(frac * 100);
       const done = state.done || isStepDone(s);
       const active = !state.done && state.step === s;
 
-      if (el) {
-        el.classList.toggle('active', active);
-        el.classList.toggle('done', done);
-        el.setAttribute('aria-pressed', active ? 'true' : 'false');
+      if (stepEl) {
+        stepEl.classList.toggle('active', active);
+        stepEl.classList.toggle('done', done);
+        stepEl.classList.toggle('idle-zero', !active && !done && pct === 0);
+        stepEl.setAttribute('aria-pressed', active ? 'true' : 'false');
       }
-      if (ring) {
-        ring.style.strokeDashoffset = (RING_CIRC * (1 - Math.max(0, Math.min(1, frac)))).toFixed(2);
+      if (numEl) {
+        numEl.textContent = done ? '✓' : String(s);
       }
-      if (subPct) {
-        subPct.textContent = done ? '✓' : Math.round(frac * 100) + '%';
+      if (pctEl) {
+        pctEl.textContent = done ? '100%' : pct + '%';
       }
-      if (s < 3) {
-        const link = $('link-' + s);
-        if (link) link.classList.toggle('done', done);
+      if (toolEl) {
+        toolEl.classList.toggle('active', active);
+        toolEl.classList.toggle('done', done);
+        toolEl.setAttribute('aria-pressed', active ? 'true' : 'false');
       }
     }
 
-    const curStep = state.step;
-    const curDone = state.done || isStepDone(curStep);
-    const pct = state.done ? 100 : Math.round(getStepProgress(curStep) * 100);
-    const fill = $('stepbar-fill');
-    fill.style.width = pct + '%';
-    fill.setAttribute('data-theme', state.done ? 'done' : String(curStep));
-    $('stepbar-pct').textContent = pct + '%';
-    $('stepbar-name').textContent = state.done
-      ? '全部完成！'
-      : STEP_NAMES[curStep] + (curDone ? ' · 已达标' : '');
-
-    // 擦干 / 吹干步：四个面进度在顶部卡片底沿紧凑展示
+    // 擦干 / 吹干步：四面覆盖轻提示豆
     const zonesEl = $('zones');
+    const curStep = state.step;
     const showZones = !state.done && (curStep === 2 || curStep === 3);
-    zonesEl.style.display = showZones ? 'flex' : 'none';
-    if (showZones) {
-      document.querySelectorAll('.zone-chip').forEach((chip) => {
-        const k = chip.getAttribute('data-zone');
-        chip.classList.toggle('done', isZoneDone(curStep, k));
-      });
+    if (zonesEl) {
+      zonesEl.style.display = showZones ? 'flex' : 'none';
+      if (showZones) {
+        document.querySelectorAll('.zone-chip').forEach((chip) => {
+          const k = chip.getAttribute('data-zone');
+          chip.classList.toggle('done', isZoneDone(curStep, k));
+        });
+      }
     }
-
-    const cpct = Math.round(state.cleanliness * 100);
-    $('clean-fill').style.width = cpct + '%';
-    $('clean-pct').textContent = cpct + '%';
-    const wpct = Math.round(state.wet * 100);
-    $('wet-fill').style.width = wpct + '%';
-    $('wet-pct').textContent = state.wet <= 0.05 ? '干爽' : state.wet >= 0.85 ? '湿透' : wpct + '%';
-    syncAudioBtn();
+    syncAudioBtns();
   }
 
   $('again-link').addEventListener('click', onReset);
@@ -146,10 +193,14 @@ export function createUI({
     document.getElementById('done-overlay').classList.remove('show');
     document.getElementById('pet-panel').classList.remove('show');
     document.getElementById('steps').style.display = '';
+    const dock = $('tool-dock');
+    if (dock) dock.style.display = '';
   }
   function showPetPanel() {
     document.getElementById('done-overlay').classList.remove('show');
     document.getElementById('steps').style.display = 'none';
+    const dock = $('tool-dock');
+    if (dock) dock.style.display = 'none';
     document.getElementById('pet-panel').classList.add('show');
   }
 
@@ -171,5 +222,8 @@ export function createUI({
     }
   }
 
-  return { refreshUI, hideLoading, showLoadingError, showPhoto, showWashPanels, showPetPanel, burstHearts };
+  return {
+    refreshUI, showStartupGuide, hideLoading, showLoadingError,
+    showPhoto, showWashPanels, showPetPanel, burstHearts,
+  };
 }

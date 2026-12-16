@@ -15,16 +15,20 @@
 import * as THREE from 'three';
 import { bindLocalFromHit} from './grid.js';
 
-export function createInput({ canvas, camera, sceneApi, model, state, onHit, onBlink, onGestureEnd}) {
+export function createInput({ canvas, camera, sceneApi, model, state, onHit, onMiss, onBlink, onGestureEnd}) {
   const raycaster = new THREE.Raycaster();
   const pointerNDC = new THREE.Vector2();
   let lastLocal = null; // 上一次命中点的绑定姿态本地坐标（拖动距离/方向用）
   let pendingHit = false; // pointermove 只置位，main 每帧 processPending 做一次射线
 
+  // 手指触摸时把射线与工具落点整体上移约 64px（自适应屏幕高度），
+  // 这样呼出工具与实际擦洗判定点都位于手指上方，手指绝不挡住小比格模型！
   function setNDC(e) {
     const r = canvas.getBoundingClientRect();
+    const touchLiftPx = e.pointerType === 'touch' ? Math.min(72, Math.max(48, r.height * 0.085)) : 0;
+    const adjY = e.clientY - touchLiftPx;
     pointerNDC.x = ((e.clientX - r.left) / r.width) * 2 - 1;
-    pointerNDC.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+    pointerNDC.y = -((adjY - r.top) / r.height) * 2 + 1;
   }
   // 全项目唯一的蒙皮射线检测入口：pointerdown 时一次、拖动时每帧至多
   // 一次（processPending），避免多个模块各自监听、重复做高开销检测。
@@ -148,15 +152,18 @@ export function createInput({ canvas, camera, sceneApi, model, state, onHit, onB
   });
 
   // main 每帧调用：拖动中且有待处理移动时做一次射线并分发命中；
-  // 没命中（拖出狗身）就断开 lastLocal，下一次命中不算拖动距离。
+  // 没命中（拖出狗身）就断开 lastLocal，并通知 onMiss 释放脸部闭眼/肚皮计时。
   function processPending() {
-    if (!state.scrubbing ||!pendingHit) return;
+    if (!state.scrubbing || !pendingHit) return;
     pendingHit = false;
     const hit = raycastDog();
     if (hit) {
       const nl = onHit(hit, lastLocal);
       if (nl) lastLocal = nl;
-    } else lastLocal = null;
+    } else {
+      lastLocal = null;
+      if (onMiss) onMiss();
+    }
   }
 
   return {

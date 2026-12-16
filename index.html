@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <link rel="icon" href="data:," />
     <title>洗洗比格犬</title>
     <!-- UI 样式在 assets/style.css，index.html 只留 DOM 壳子 -->
@@ -39,182 +39,182 @@
   </head>
   <body>
     <canvas id="scene"></canvas>
-    <!-- 柔和镜头景深暗角与午后暖阳角落光晕（不拦截任何交互） -->
+    <!-- 柔和镜头景深微暗角与午后暖阳角落光晕（不拦截任何交互） -->
     <div id="scene-vignette" aria-hidden="true"></div>
 
-    <!-- 顶部一体化洗护浮层（集成工具自由切换、三步独立进度、清洁度/湿度与音频开关，下方视野完全释放） -->
-    <div id="steps" class="card" role="region" aria-label="洗澡工具与进度状态">
-      <div class="top-bar">
-        <div class="row" role="group" aria-label="切换洗护工具">
-          <button type="button" class="step" id="step-1" data-step="1" aria-pressed="true">
-            <span class="bubble-wrap">
-              <svg class="ring-svg" viewBox="0 0 64 64" aria-hidden="true">
-                <circle class="ring-track" cx="32" cy="32" r="28"></circle>
-                <circle class="ring-fill" id="ring-1" cx="32" cy="32" r="28"></circle>
-              </svg>
-              <span class="bubble">
-                <!-- 立体质感水滴 + 内部折射高光 + 漂浮水珠 -->
-                <svg class="art-icon" viewBox="0 0 36 36" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="ico-water-g" x1="10" y1="5" x2="26" y2="31" gradientUnits="userSpaceOnUse">
-                      <stop offset="0%" stop-color="#a8ecff"/>
-                      <stop offset="48%" stop-color="#3fb3f5"/>
-                      <stop offset="100%" stop-color="#1778cb"/>
-                    </linearGradient>
-                    <radialGradient id="ico-water-glow" cx="38%" cy="72%" r="48%">
-                      <stop offset="0%" stop-color="#d7f9ff" stop-opacity="0.85"/>
-                      <stop offset="100%" stop-color="#3fb3f5" stop-opacity="0"/>
-                    </radialGradient>
-                    <filter id="ico-sh1" x="-20%" y="-20%" width="140%" height="145%">
-                      <feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#0f5c9e" flood-opacity="0.34"/>
-                    </filter>
-                  </defs>
-                  <g filter="url(#ico-sh1)">
-                    <path d="M18 4.4C23.2 10.7 28 16.2 28 21.6C28 27.2 23.5 31.6 18 31.6C12.5 31.6 8 27.2 8 21.6C8 16.2 12.8 10.7 18 4.4Z" fill="url(#ico-water-g)"/>
-                    <path d="M18 4.4C23.2 10.7 28 16.2 28 21.6C28 27.2 23.5 31.6 18 31.6C12.5 31.6 8 27.2 8 21.6C8 16.2 12.8 10.7 18 4.4Z" fill="url(#ico-water-glow)"/>
-                    <path d="M14.2 16.5C12.3 18.8 11.7 21.5 12.5 24.1" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity="0.88"/>
-                    <circle cx="15.4" cy="13.2" r="1.45" fill="#ffffff" opacity="0.92"/>
-                    <circle cx="28.8" cy="11.2" r="2.2" fill="#8ee3ff"/>
-                    <circle cx="28.2" cy="10.5" r="0.8" fill="#ffffff"/>
-                  </g>
-                </svg>
-              </span>
-              <span class="done-badge" aria-hidden="true">✓</span>
-            </span>
-            <span class="step-meta"><span class="name">冲洗</span><span class="sub-pct" id="sub-pct-1">0%</span></span>
-          </button>
+    <!-- 顶部极简阶段与进度胶囊（阶段 + 百分比集成在各自小框内，绝不挡视野） -->
+    <div id="steps" role="region" aria-label="洗澡阶段与进度">
+      <div class="stage-pill" role="tablist" aria-label="洗护阶段">
+        <button type="button" class="stage-chip active" id="step-1" data-step="1" aria-pressed="true">
+          <span class="stage-num" id="stage-num-1">1</span>
+          <span class="stage-name">冲洗</span>
+          <span class="stage-pct" id="sub-pct-1">0%</span>
+        </button>
+        <button type="button" class="stage-chip" id="step-2" data-step="2" aria-pressed="false">
+          <span class="stage-num" id="stage-num-2">2</span>
+          <span class="stage-name">擦干</span>
+          <span class="stage-pct" id="sub-pct-2">0%</span>
+        </button>
+        <button type="button" class="stage-chip" id="step-3" data-step="3" aria-pressed="false">
+          <span class="stage-num" id="stage-num-3">3</span>
+          <span class="stage-name">吹干</span>
+          <span class="stage-pct" id="sub-pct-3">0%</span>
+        </button>
+      </div>
+      <!-- 擦干 / 吹干时的极细四面覆盖提示豆（仅在需要换面时轻巧浮现） -->
+      <div id="zones" style="display:none">
+        <span class="zone-chip" data-zone="front"><i></i>正面</span>
+        <span class="zone-chip" data-zone="right"><i></i>右侧</span>
+        <span class="zone-chip" data-zone="back"><i></i>背面</span>
+        <span class="zone-chip" data-zone="left"><i></i>左侧</span>
+      </div>
+    </div>
 
-          <div class="link" id="link-1"></div>
+    <!-- 启动引导气泡对话框（屏幕中上部依次弹出两条提示，不拦截操作） -->
+    <div id="guide-toast" role="status" aria-live="polite">
+      <span class="guide-dot" aria-hidden="true"></span>
+      <span id="guide-text"></span>
+    </div>
 
-          <button type="button" class="step" id="step-2" data-step="2" aria-pressed="false">
-            <span class="bubble-wrap">
-              <svg class="ring-svg" viewBox="0 0 64 64" aria-hidden="true">
-                <circle class="ring-track" cx="32" cy="32" r="28"></circle>
-                <circle class="ring-fill" id="ring-2" cx="32" cy="32" r="28"></circle>
-              </svg>
-              <span class="bubble">
-                <!-- 立体蓬松叠折暖黄毛巾 + 织纹条带 + 柔软折叠阴影 -->
-                <svg class="art-icon" viewBox="0 0 36 36" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="ico-towel-back" x1="8" y1="8" x2="28" y2="30" gradientUnits="userSpaceOnUse">
-                      <stop offset="0%" stop-color="#f2b866"/>
-                      <stop offset="100%" stop-color="#d7893a"/>
-                    </linearGradient>
-                    <linearGradient id="ico-towel-front" x1="7" y1="6" x2="27" y2="27" gradientUnits="userSpaceOnUse">
-                      <stop offset="0%" stop-color="#fff4cc"/>
-                      <stop offset="55%" stop-color="#ffd983"/>
-                      <stop offset="100%" stop-color="#f2b254"/>
-                    </linearGradient>
-                    <filter id="ico-sh2" x="-20%" y="-20%" width="140%" height="145%">
-                      <feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#9e5a16" flood-opacity="0.32"/>
-                    </filter>
-                  </defs>
-                  <g filter="url(#ico-sh2)">
-                    <rect x="8.5" y="13" width="20.5" height="16.5" rx="4.5" fill="url(#ico-towel-back)"/>
-                    <rect x="6.5" y="7.5" width="20.5" height="17.5" rx="4.8" fill="url(#ico-towel-front)"/>
-                    <path d="M8.5 11.2H24.5" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.72"/>
-                    <rect x="6.5" y="18.2" width="20.5" height="3.2" fill="#5ec2b7" opacity="0.88"/>
-                    <path d="M8.5 23.2H24.8" stroke="#c97f2d" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="2 2.4" opacity="0.55"/>
-                    <path d="M10.5 26.8H26.5" stroke="#fff3cf" stroke-width="1.4" stroke-linecap="round" opacity="0.7"/>
-                  </g>
-                </svg>
-              </span>
-              <span class="done-badge" aria-hidden="true">✓</span>
-            </span>
-            <span class="step-meta"><span class="name">擦干</span><span class="sub-pct" id="sub-pct-2">0%</span></span>
-          </button>
+    <!-- 左下角：视角复位按钮 -->
+    <div class="side-ctrl side-left" id="side-left">
+      <button type="button" class="side-btn" id="view-reset-btn" aria-label="重置视角" title="重置视角">
+        <span class="side-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="6.5"/>
+            <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/>
+            <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>
+          </svg>
+        </span>
+        <span class="side-lbl">视角</span>
+      </button>
+    </div>
 
-          <div class="link" id="link-2"></div>
-
-          <button type="button" class="step" id="step-3" data-step="3" aria-pressed="false">
-            <span class="bubble-wrap">
-              <svg class="ring-svg" viewBox="0 0 64 64" aria-hidden="true">
-                <circle class="ring-track" cx="32" cy="32" r="28"></circle>
-                <circle class="ring-fill" id="ring-3" cx="32" cy="32" r="28"></circle>
-              </svg>
-              <span class="bubble">
-                <!-- 立体奶油珊瑚粉吹风机 + 暖风丝带 -->
-                <svg class="art-icon" viewBox="0 0 36 36" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="ico-dryer-g" x1="7" y1="8" x2="24" y2="22" gradientUnits="userSpaceOnUse">
-                      <stop offset="0%" stop-color="#ffb8ca"/>
-                      <stop offset="52%" stop-color="#ff7a98"/>
-                      <stop offset="100%" stop-color="#df4d72"/>
-                    </linearGradient>
-                    <linearGradient id="ico-wind-g" x1="23" y1="10" x2="33" y2="20" gradientUnits="userSpaceOnUse">
-                      <stop offset="0%" stop-color="#ffe599"/>
-                      <stop offset="100%" stop-color="#ff9f5a"/>
-                    </linearGradient>
-                    <filter id="ico-sh3" x="-20%" y="-20%" width="140%" height="145%">
-                      <feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#9e2a4b" flood-opacity="0.32"/>
-                    </filter>
-                  </defs>
-                  <g filter="url(#ico-sh3)">
-                    <path d="M13 19.5L10.6 29.2C10.3 30.3 11.1 31.3 12.2 31.3H14.6C15.5 31.3 16.2 30.7 16.4 29.8L18.2 20.5Z" fill="#fff6f8"/>
-                    <path d="M12.2 19.8L10.6 29.2C10.5 29.8 10.7 30.3 11.1 30.7" stroke="#f2ccd6" stroke-width="1.3" stroke-linecap="round"/>
-                    <path d="M13.5 9.2C9.5 9.2 6.5 12 6.5 15.6C6.5 19.2 9.5 21.8 13.5 21.8L22.5 20.1V10.9L13.5 9.2Z" fill="url(#ico-dryer-g)"/>
-                    <rect x="22" y="11.2" width="3.2" height="8.6" rx="1.2" fill="#fff7f9"/>
-                    <path d="M10.4 13.1C12.2 11.8 15.8 11.7 19.5 12.4" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity="0.72"/>
-                    <circle cx="11.5" cy="15.8" r="2.2" fill="#b8385a" opacity="0.45"/>
-                    <path d="M27.2 12.2C29.4 12.2 30.8 11.2 32.4 12" stroke="url(#ico-wind-g)" stroke-width="2" stroke-linecap="round" fill="none"/>
-                    <path d="M27.4 15.7C29.8 15.7 31.2 16.6 33.2 15.5" stroke="url(#ico-wind-g)" stroke-width="2" stroke-linecap="round" fill="none"/>
-                    <path d="M27.2 19.1C29.2 19.1 30.3 20.1 31.8 19.4" stroke="url(#ico-wind-g)" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-                  </g>
-                </svg>
-              </span>
-              <span class="done-badge" aria-hidden="true">✓</span>
-            </span>
-            <span class="step-meta"><span class="name">吹干</span><span class="sub-pct" id="sub-pct-3">0%</span></span>
-          </button>
-        </div>
-
-        <!-- 顶部一体化音乐与音效开关 -->
-        <button type="button" id="audio-btn" aria-label="开关音乐与音效" aria-pressed="false" title="开关音乐与音效">
-          <svg class="ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <!-- 右下角：独立「音乐」与「音效」开关 -->
+    <div class="side-ctrl side-right" id="side-right">
+      <button type="button" class="side-btn" id="bgm-btn" aria-label="开关背景音乐" aria-pressed="false" title="开关背景音乐">
+        <span class="side-box">
+          <svg class="ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V6l11-2v12"/>
+            <circle cx="6.5" cy="18" r="2.5" fill="currentColor"/>
+            <circle cx="17.5" cy="16" r="2.5" fill="currentColor"/>
+          </svg>
+          <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V6l11-2v12" opacity="0.4"/>
+            <circle cx="6.5" cy="18" r="2.5" opacity="0.4"/>
+            <path d="M3 3l18 18"/>
+          </svg>
+        </span>
+        <span class="side-lbl">音乐</span>
+      </button>
+      <button type="button" class="side-btn" id="sfx-btn" aria-label="开关互动音效" aria-pressed="false" title="开关互动音效">
+        <span class="side-box">
+          <svg class="ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M11 5L6 9H3v6h3l5 4V5z" fill="currentColor" opacity="0.22"/>
             <path d="M11 5L6 9H3v6h3l5 4V5z"/>
             <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
             <path d="M18.6 5.8a9 9 0 0 1 0 12.4"/>
           </svg>
-          <svg class="ico-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M11 5L6 9H3v6h3l5 4V5z"/>
-            <path d="M22 9l-6 6"/>
-            <path d="M16 9l6 6"/>
+            <path d="M21 9l-6 6M15 9l6 6"/>
           </svg>
-        </button>
-      </div>
-
-      <!-- 本步主进度条（简洁无多余文字） -->
-      <div id="stepbar-wrap">
-        <div class="bar-label">
-          <span id="stepbar-name">冲洗</span>
-          <b id="stepbar-pct">0%</b>
-        </div>
-        <div class="bar"><i id="stepbar-fill"></i></div>
-      </div>
-
-      <!-- 原底部清洁度/湿度与四面状态收拢至顶部卡片内部，不再遮挡下方场景 -->
-      <div id="panel">
-        <div class="meters">
-          <div class="meter-item">
-            <div class="bar-label compact"><span>清洁度</span><b id="clean-pct">0%</b></div>
-            <div class="bar slim"><i id="clean-fill"></i></div>
-          </div>
-          <div class="meter-item">
-            <div class="bar-label compact"><span>湿度</span><b id="wet-pct">干爽</b></div>
-            <div class="bar slim"><i id="wet-fill"></i></div>
-          </div>
-        </div>
-        <div id="zones" style="display:none">
-          <span class="zone-chip" data-zone="front"><i></i>正面</span>
-          <span class="zone-chip" data-zone="right"><i></i>右侧</span>
-          <span class="zone-chip" data-zone="back"><i></i>背面</span>
-          <span class="zone-chip" data-zone="left"><i></i>左侧</span>
-        </div>
-      </div>
+        </span>
+        <span class="side-lbl">音效</span>
+      </button>
     </div>
 
-    <!-- 底部极轻角标（无卡片遮挡，彻底释放下方视野） -->
+    <!-- 底部独立工具选择坞（拆分出来的大号暖感工具卡片 + 灵动选中弹跳交互效果） -->
+    <div id="tool-dock" role="group" aria-label="选择洗澡工具">
+      <button type="button" class="tool-btn active" id="tool-1" data-step="1" aria-pressed="true">
+        <span class="tool-card">
+          <svg class="tool-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <defs>
+              <linearGradient id="t-hose-g" x1="10" y1="12" x2="26" y2="33" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#60c878"/>
+                <stop offset="100%" stop-color="#2e8e56"/>
+              </linearGradient>
+              <linearGradient id="t-noz-g" x1="16" y1="8" x2="25" y2="18" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffe072"/>
+                <stop offset="100%" stop-color="#f2a93b"/>
+              </linearGradient>
+            </defs>
+            <!-- 斜握花园水管喷头 + 清凉水花 -->
+            <g transform="rotate(-38 20 21)">
+              <rect x="16" y="16" width="8.5" height="17" rx="4.2" fill="url(#t-hose-g)"/>
+              <path d="M18.2 19v11" stroke="#a6f0b6" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/>
+              <rect x="15.2" y="11" width="10" height="6.5" rx="2.6" fill="url(#t-noz-g)"/>
+              <rect x="17.2" y="7.8" width="6" height="4" rx="1.6" fill="#d9e5ec"/>
+            </g>
+            <!-- 灵动水珠喷洒 -->
+            <path d="M27.5 11.5C29.8 10 32.2 10.6 34 12.2" stroke="#42b6f5" stroke-width="2.1" stroke-linecap="round" fill="none"/>
+            <path d="M28.8 15.2C31.2 14.5 33.4 15.4 34.8 17.2" stroke="#78d5ff" stroke-width="2" stroke-linecap="round" fill="none"/>
+            <circle cx="31.5" cy="8.2" r="1.7" fill="#52c4ff"/>
+            <circle cx="35.2" cy="13.5" r="1.3" fill="#8ce0ff"/>
+          </svg>
+          <span class="tool-done" aria-hidden="true">✓</span>
+        </span>
+        <span class="tool-lbl">水管</span>
+      </button>
+
+      <button type="button" class="tool-btn" id="tool-2" data-step="2" aria-pressed="false">
+        <span class="tool-card">
+          <svg class="tool-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <defs>
+              <linearGradient id="t-towel-b" x1="9" y1="12" x2="31" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#f7be6d"/>
+                <stop offset="100%" stop-color="#db8d3a"/>
+              </linearGradient>
+              <linearGradient id="t-towel-f" x1="8" y1="8" x2="30" y2="28" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fff3c9"/>
+                <stop offset="52%" stop-color="#ffd780"/>
+                <stop offset="100%" stop-color="#f2b050"/>
+              </linearGradient>
+            </defs>
+            <!-- 蓬松叠折暖黄毛巾 + 薄荷绿织带 + 柔软流苏 -->
+            <rect x="10" y="14.5" width="22" height="17" rx="5" fill="url(#t-towel-b)"/>
+            <rect x="8" y="9" width="22" height="18" rx="5.2" fill="url(#t-towel-f)"/>
+            <path d="M10.8 13H27.2" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity="0.78"/>
+            <rect x="8" y="19.5" width="22" height="3.6" fill="#5cc2b7" opacity="0.92"/>
+            <path d="M11 24.8H27" stroke="#c87b28" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="2.2 2.6" opacity="0.55"/>
+            <path d="M12.5 29.8v2.6M16.5 29.8v2.8M20.5 29.8v2.8M24.5 29.8v2.8M28.5 29.8v2.5" stroke="#e49d4b" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span class="tool-done" aria-hidden="true">✓</span>
+        </span>
+        <span class="tool-lbl">毛巾</span>
+      </button>
+
+      <button type="button" class="tool-btn" id="tool-3" data-step="3" aria-pressed="false">
+        <span class="tool-card">
+          <svg class="tool-icon" viewBox="0 0 40 40" aria-hidden="true">
+            <defs>
+              <linearGradient id="t-dry-g" x1="7" y1="9" x2="25" y2="23" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffb8cb"/>
+                <stop offset="55%" stop-color="#ff7a99"/>
+                <stop offset="100%" stop-color="#df4d72"/>
+              </linearGradient>
+              <linearGradient id="t-wind-g" x1="25" y1="11" x2="36" y2="22" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffe494"/>
+                <stop offset="100%" stop-color="#ff9954"/>
+              </linearGradient>
+            </defs>
+            <!-- 暖珊瑚粉吹风机 + 暖风流线 -->
+            <path d="M13.5 21L11.2 31.2C10.9 32.4 11.8 33.5 13 33.5H15.6C16.6 33.5 17.4 32.8 17.6 31.8L19.5 22Z" fill="#fff5f7" stroke="#f0c5d1" stroke-width="1"/>
+            <path d="M14.2 10.2C9.8 10.2 6.6 13.2 6.6 17C6.6 20.8 9.8 23.6 14.2 23.6L24 21.8V12L14.2 10.2Z" fill="url(#t-dry-g)"/>
+            <rect x="23.6" y="12.3" width="3.5" height="9.2" rx="1.4" fill="#fff7f9" stroke="#f2c9d5" stroke-width="0.9"/>
+            <path d="M10.8 14.3C12.8 13 16.6 12.9 20.6 13.6" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" opacity="0.75"/>
+            <circle cx="12.2" cy="17.2" r="2.4" fill="#b8385a" opacity="0.42"/>
+            <path d="M29.2 13.3C31.5 13.3 33 12.2 34.8 13.1" stroke="url(#t-wind-g)" stroke-width="2.1" stroke-linecap="round" fill="none"/>
+            <path d="M29.4 17C32 17 33.5 18 35.6 16.8" stroke="url(#t-wind-g)" stroke-width="2.1" stroke-linecap="round" fill="none"/>
+            <path d="M29.2 20.7C31.3 20.7 32.5 21.7 34.2 20.9" stroke="url(#t-wind-g)" stroke-width="1.9" stroke-linecap="round" fill="none"/>
+          </svg>
+          <span class="tool-done" aria-hidden="true">✓</span>
+        </span>
+        <span class="tool-lbl">吹风机</span>
+      </button>
+    </div>
+
+    <!-- 底部极轻角标 -->
     <div id="credit">模型 “Beagle Dog” by mint.gg · CC0 1.0</div>
 
     <!-- 完成弹层：展示动画后定格的开心快照 -->
@@ -232,9 +232,9 @@
       <button id="again-link" type="button">再洗一次</button>
     </div>
 
-    <!-- 抚摸模式顶部轻浮条（不遮挡下方小狗） -->
-    <div id="pet-panel" class="card">
-      <span class="pet-text">摸摸小比格 · 轻挠右侧白肚皮会翻身哦</span>
+    <!-- 抚摸模式顶部轻浮条 -->
+    <div id="pet-panel">
+      <span class="pet-text">摸摸小比格 · 轻挠白肚皮 1.5 秒会翻身哦</span>
       <button id="rewash-btn" type="button">重新洗澡</button>
     </div>
 

@@ -101,7 +101,8 @@ export function makeEyeball(eye) {
   return group;
 }
 
-// 闭眼弧线：动漫式 ∩ 形笑眼弧线
+// 闭眼笑颜：单一层温柔弯月笑眼弧（两端自然收尖、贴合眼窝球面，
+// 闭眼时原眼球彻底收起隐藏，绝不出现“上下双层黑线”重影）
 export function makeClosedEye(eye) {
   const n = new THREE.Vector3(eye.normal[0], eye.normal[1], eye.normal[2]).normalize();
   const center = new THREE.Vector3(eye.center[0], eye.center[1], eye.center[2]).addScaledVector(n, -EYE_SINK);
@@ -110,12 +111,47 @@ export function makeClosedEye(eye) {
   const xAxis = new THREE.Vector3(0, 1, 0).cross(n).normalize();
   const yAxis = new THREE.Vector3().crossVectors(n, xAxis);
   group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, n));
-  const arcMat = new THREE.MeshBasicMaterial({
-    color: 0x2a1608, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false,
+
+  // 构造贴合眼窝曲面的单层新月形笑眼几何（中间圆润饱满、两角纤细自然上扬，像真实小狗眯起眼睛的笑颜）
+  const SEGS = 28;
+  const pos = [];
+  const idx = [];
+  const rArc = 0.043;
+  const surfZ = EYE_R * 0.78;
+  for (let i = 0; i <= SEGS; i++) {
+    const u = i / SEGS; // 0(左角) -> 1(右角)
+    const ang = 0.14 * Math.PI + u * 0.72 * Math.PI; // 柔和开阔的 ∩ 笑眼弧段
+    const cx = Math.cos(ang) * rArc;
+    const cy = Math.sin(ang) * rArc * 0.76 - 0.015;
+    // 中段较厚实、两端自然收尖成柔美睫毛角
+    const taper = Math.pow(Math.sin(u * Math.PI), 0.75);
+    const halfThick = 0.0012 + 0.0062 * taper;
+    // 沿眼球法向略微包裹球面，斜视角看也紧贴眼窝不悬空
+    const zCurve = surfZ - (cx * cx + cy * cy) * 1.65;
+    const nx = Math.cos(ang), ny = Math.sin(ang);
+    // 内缘与外缘两个顶点形成一条极干净的柔润单层笑眼带
+    pos.push(cx - nx * halfThick, cy - ny * halfThick, zCurve);
+    pos.push(cx + nx * halfThick, cy + ny * halfThick, zCurve + 0.0015);
+  }
+  for (let i = 0; i < SEGS; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    idx.push(a, b, c, b, d, c);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+
+  const arcMat = new THREE.MeshStandardMaterial({
+    color: 0x261309,
+    roughness: 0.62,
+    metalness: 0,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
   });
-  const arc = new THREE.Mesh(new THREE.TorusGeometry(0.042, 0.0075, 10, 22, Math.PI), arcMat);
-  arc.position.z = EYE_R * 0.82;
-  arc.position.y = -0.012;
+  const arc = new THREE.Mesh(geo, arcMat);
   group.add(arc);
   group.userData.arcMat = arcMat;
   group.visible = false;

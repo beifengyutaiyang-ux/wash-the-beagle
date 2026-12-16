@@ -18,6 +18,8 @@ let delayNode = null;
 let noiseBuffer = null;
 
 let muted = false;
+let bgmMuted = false;
+let sfxMuted = false;
 let unlocked = false;
 let bgmRunning = false;
 let bgmTimer = null;
@@ -199,7 +201,7 @@ function ensureContext() {
   delayWet.connect(bgmGain);
 
   sfxGain = ctx.createGain();
-  sfxGain.gain.value = 0.95;
+  sfxGain.gain.value = sfxMuted ? 0 : 0.95;
   sfxGain.connect(masterGain);
 
   // 预生成一份 1.5 秒柔化粉红/白噪声缓冲，供狗叫气声与轻刷节奏复用
@@ -241,7 +243,7 @@ function unlockAndStart() {
     c.resume().catch(() => {});
   }
   unlocked = true;
-  if (!bgmRunning && !muted) {
+  if (!bgmRunning && !muted && !bgmMuted) {
     startBgm();
   }
 }
@@ -289,31 +291,65 @@ export function initAudio() {
   window.addEventListener('beforeunload', suspendOnLeave);
 }
 
-export function isMuted() { return muted; }
+export function isMuted() { return muted || (bgmMuted && sfxMuted); }
+export function isBgmMuted() { return muted || bgmMuted; }
+export function isSfxMuted() { return muted || sfxMuted; }
 
 export function onMuteChange(fn) {
   if (typeof fn === 'function') muteListeners.push(fn);
 }
 
+function applyAudioMuteState() {
+  const c = ensureContext();
+  if (!c) return;
+  const now = c.currentTime;
+  const allOff = muted || (bgmMuted && sfxMuted);
+  if (masterGain) {
+    masterGain.gain.cancelScheduledValues(now);
+    masterGain.gain.setTargetAtTime(allOff ? 0 : 0.92, now, 0.05);
+  }
+  if (bgmGain) {
+    const bTarget = (muted || bgmMuted) ? 0.0001 : 0.32 * (1 - 0.16 * bgmDuckSmooth);
+    bgmGain.gain.cancelScheduledValues(now);
+    bgmGain.gain.setTargetAtTime(bTarget, now, 0.06);
+  }
+  if (sfxGain) {
+    sfxGain.gain.cancelScheduledValues(now);
+    sfxGain.gain.setTargetAtTime((muted || sfxMuted) ? 0 : 0.95, now, 0.04);
+  }
+  if (muted || sfxMuted) stopToolAudio();
+  if (!allOff) {
+    if (c.state === 'suspended') c.resume().catch(() => {});
+    unlocked = true;
+    if (!bgmRunning && !bgmMuted) startBgm();
+  }
+  muteListeners.forEach((fn) => { try { fn(isMuted()); } catch (e) {} });
+}
+
 export function setMuted(nextMuted) {
   muted = !!nextMuted;
-  const c = ensureContext();
-  if (c && masterGain) {
-    const now = c.currentTime;
-    masterGain.gain.cancelScheduledValues(now);
-    masterGain.gain.setTargetAtTime(muted ? 0 : 0.92, now, 0.06);
-    if (!muted) {
-      if (c.state === 'suspended') c.resume().catch(() => {});
-      unlocked = true;
-      if (!bgmRunning) startBgm();
-    }
-  }
-  muteListeners.forEach((fn) => { try { fn(muted); } catch (e) {} });
+  bgmMuted = muted;
+  sfxMuted = muted;
+  applyAudioMuteState();
 }
 
 export function toggleMute() {
-  setMuted(!muted);
-  return muted;
+  setMuted(!isMuted());
+  return isMuted();
+}
+
+export function toggleBgmMute() {
+  if (muted) { muted = false; sfxMuted = true; bgmMuted = false; }
+  else bgmMuted = !bgmMuted;
+  applyAudioMuteState();
+  return isBgmMuted();
+}
+
+export function toggleSfxMute() {
+  if (muted) { muted = false; bgmMuted = true; sfxMuted = false; }
+  else sfxMuted = !sfxMuted;
+  applyAudioMuteState();
+  return isSfxMuted();
 }
 
 /* ================= 小比格清脆可爱的“汪！”叫声 ================= */
@@ -471,7 +507,7 @@ function playRealBarkBuffer(startTime, pitchBias = 1.0, volScale = 1.0) {
 }
 
 export function playBark(count = 1) {
-  if (muted) return;
+  if (muted || sfxMuted) return;
   const c = ensureContext();
   if (!c) return;
   ensureDecodedSamples();
@@ -491,7 +527,7 @@ export function playBark(count = 1) {
 
 /* ================= 洗完澡庆祝：比格犬悠长仰天长啸“嗷呜呜呜~” ================= */
 function playHowlBufferNow(entry) {
-  if (!ctx || !sfxGain || muted) return;
+  if (!ctx || !sfxGain || muted || sfxMuted) return;
   const sl = entry.slices[0];
   const t0 = ctx.currentTime + 0.02;
   const rate = 0.99 + Math.random() * 0.04;
@@ -521,7 +557,7 @@ function playHowlBufferNow(entry) {
 }
 
 export function playHowl() {
-  if (muted) return;
+  if (muted || sfxMuted) return;
   const c = ensureContext();
   if (!c) return;
   ensureDecodedSamples();
@@ -738,7 +774,7 @@ function spawnWaterDroplet(now, intensity) {
 // 每帧由 main.js 驱动连续洗澡工具音效（零卡音、随拖动速度实时变化、松手/切步柔和收尾）
 export function updateToolAudio({ active = false, step = 1, speed = 0, dt = 0.016 } = {}) {
   const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
-  const canPlay = !muted && active && ctx && ctx.state === 'running';
+  const canPlay = !muted && !sfxMuted && active && ctx && ctx.state === 'running';
   if (!toolRig) {
     if (!canPlay) return;
     ensureToolRig();
@@ -795,7 +831,7 @@ export function updateToolAudio({ active = false, step = 1, speed = 0, dt = 0.01
   }
 
   // 4. 柔和 BGM 避让（使用洗澡工具时背景吉他微微退让 ~16%，松手后柔和回升）
-  if (bgmRunning && bgmGain) {
+  if (bgmRunning && bgmGain && !muted && !bgmMuted) {
     const anyTool = wantWater || (wantTowel && towelVelSmooth > 0.08) || dryerSpin > 0.08;
     const targetDuck = anyTool ? 1 : 0;
     bgmDuckSmooth += (targetDuck - bgmDuckSmooth) * (1 - Math.exp(-safeDt * 4.5));
@@ -813,14 +849,14 @@ export function stopToolAudio() {
   toolRig.waterBus.gain.setTargetAtTime(0, now, 0.05);
   toolRig.towelBus.gain.setTargetAtTime(0, now, 0.04);
   toolRig.dryerBus.gain.setTargetAtTime(0, now, 0.06);
-  if (bgmRunning && bgmGain) {
+  if (bgmRunning && bgmGain && !muted && !bgmMuted) {
     bgmGain.gain.setTargetAtTime(0.32, now, 0.15);
   }
 }
 
 /* ================= 工具切换轻脆提示音 ================= */
 export function playStepSwitch(step = 1) {
-  if (muted) return;
+  if (muted || sfxMuted) return;
   const c = ensureContext();
   if (!c) return;
   if (c.state === 'suspended') c.resume().catch(() => {});
@@ -1044,7 +1080,7 @@ export function startBgm() {
   const now = c.currentTime;
   bgmGain.gain.cancelScheduledValues(now);
   bgmGain.gain.setValueAtTime(Math.max(0.0001, bgmGain.gain.value), now);
-  bgmGain.gain.linearRampToValueAtTime(0.32, now + 1.1);
+  bgmGain.gain.linearRampToValueAtTime((muted || bgmMuted) ? 0.0001 : 0.32, now + 1.1);
 
   const eighthDur = 60 / 92 / 2; // 92 BPM 八分音符 ≈ 0.326s
   nextNoteTime = now + 0.08;

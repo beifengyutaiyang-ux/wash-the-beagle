@@ -27,7 +27,11 @@ import { createActions } from './actions.js';
 import { createDynamics } from './dynamics.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
-import { playBark, playHowl, playStepSwitch, initAudio, prefetchAudioAssets, toggleMute, isMuted, updateToolAudio, stopToolAudio } from './audio.js';
+import {
+  playBark, playHowl, playStepSwitch, initAudio, prefetchAudioAssets,
+  toggleBgmMute, toggleSfxMute, isBgmMuted, isSfxMuted,
+  updateToolAudio, stopToolAudio,
+} from './audio.js';
 import { GRID_RES, bindLocalFromHit, worldDirToLocal, isFaceLocal, isBellyLocal, zoneOf } from './grid.js';
 
 /* ================= 游戏状态 ================= */
@@ -78,13 +82,16 @@ const dynamics = createDynamics({ state, model });
 model.setAnimFinishedHandler(actions.handleAnimFinished);
 initAudio();
 const ui = createUI({
-  state, STEP_NAMES,
+  state,
   getStepProgress: (s) => stepProgress(s),
   isStepDone: (s) => stepGateMet(s),
   isZoneDone: (s, k) => zoneDoneForStep(s, k),
   onSelectStep: (s) => selectStep(s, true),
-  onToggleAudio: () => toggleMute(),
-  getMuted: () => isMuted(),
+  onResetView: () => sceneApi.resetCameraView(),
+  onToggleBgm: () => toggleBgmMute(),
+  onToggleSfx: () => toggleSfxMute(),
+  getBgmMuted: () => isBgmMuted(),
+  getSfxMuted: () => isSfxMuted(),
   onReset: () => resetWash(),
   onPet: () => enterPetMode(),
 });
@@ -98,18 +105,26 @@ const input = createInput({
     if (!state.done) return applyScrub(hit, lastLocal);
     return lastLocal;
   },
+  onMiss: () => releaseTouchTargets(clock.elapsedTime),
   onBlink: () => gaze.triggerBlink(clock.elapsedTime),
   onGestureEnd: () => {
     tools.resetFlow();
     scrubFrameMoved = 0;
     scrubSpeedSmooth = 0;
+    releaseTouchTargets(clock.elapsedTime);
   },
 });
 window.addEventListener('resize', () => sceneApi.resize());
 
 /* ================= 命中业务：抚摸 / 洗澡 ================= */
-// 抚摸模式的一次触摸：没有工具，只有手——毛发顺拖动方向倒，
-// 脸和肚子的反应和洗澡时完全一致
+// 碰脸与碰肚皮持续态：
+// 1) 交互点刚落到脸上时叫一声+张嘴一次+闭眼；只要一直停在脸上就持续保持闭眼且不再重复叫；离开脸部或松手后睁眼。
+// 2) 交互点停留在右侧白色肚皮持续约 1.5 秒后再触发侧躺，避免擦过肚皮时误触躺下。
+const BELLY_LIE_HOLD_SEC = 1.5;
+let isTouchingFace = false;
+let isTouchingBelly = false;
+let bellyHoldSec = 0;
+
 function handleFaceTouch(nowT) {
   if (gaze.reactFace(nowT)) {
     dynamics.triggerHappyTail(nowT);
@@ -123,11 +138,39 @@ function handleBellyTouch(nowT) {
   if (state.lying || state.gettingUp) dynamics.cancelHappyTail();
 }
 
+function releaseTouchTargets(nowT) {
+  if (isTouchingFace) {
+    isTouchingFace = false;
+    gaze.setFaceHold(false, nowT);
+  }
+  isTouchingBelly = false;
+  bellyHoldSec = 0;
+}
+
+function updateBodyTouchState(local, nowT) {
+  const onFace = isFaceLocal(local);
+  const onBelly = !onFace && isBellyLocal(local);
+
+  if (onFace) {
+    if (!isTouchingFace) {
+      isTouchingFace = true;
+      handleFaceTouch(nowT);
+    } else {
+      gaze.setFaceHold(true, nowT);
+      dynamics.sustainHappyTail(nowT);
+    }
+  } else if (isTouchingFace) {
+    isTouchingFace = false;
+    gaze.setFaceHold(false, nowT);
+  }
+
+  isTouchingBelly = onBelly;
+}
+
 function applyPet(hit, lastLocal) {
   const local = bindLocalFromHit(hit, model.dogMesh);
   const now = clock.elapsedTime;
-  if (isFaceLocal(local)) handleFaceTouch(now);
-  else if (isBellyLocal(local)) handleBellyTouch(now);
+  updateBodyTouchState(local, now);
   let dirLocal = null;
   fur.setToolForce(local, null);
   if (lastLocal) {
@@ -151,10 +194,9 @@ function applyPet(hit, lastLocal) {
 
 function applyScrub(hit, lastLocal) {
   const local = bindLocalFromHit(hit, model.dogMesh);
-  // 碰脸 / 碰肚子的反应在三个步骤里都生效（洗澡和抚摸一致）
+  // 碰脸（持续闭眼+首触叫一声）/ 碰白肚皮（持续 1.5s 侧躺）在三个步骤里都生效
   const nowT = clock.elapsedTime;
-  if (isFaceLocal(local)) handleFaceTouch(nowT);
-  else if (isBellyLocal(local)) handleBellyTouch(nowT);
+  updateBodyTouchState(local, nowT);
   let moved = 0;
   if (lastLocal) moved = local.distanceTo(lastLocal);
   // 记录本帧在狗身上的拖动增量，供毛巾擦干/流水/吹风机连续音效实时响应手速
@@ -359,6 +401,7 @@ function clearCelebrateTimers() {
 function completeGame() {
   clearCelebrateTimers();
   stopToolAudio();
+  releaseTouchTargets(clock.elapsedTime);
   scrubFrameMoved = 0;
   scrubSpeedSmooth = 0;
   state.done = true;
@@ -406,6 +449,7 @@ function takeSnapshot() {
 function resetWash() {
   clearCelebrateTimers();
   stopToolAudio();
+  releaseTouchTargets(clock.elapsedTime);
   scrubFrameMoved = 0;
   scrubSpeedSmooth = 0;
   state.cleanliness = dirt.generate();
@@ -433,6 +477,7 @@ function resetWash() {
 function enterPetMode() {
   clearCelebrateTimers();
   stopToolAudio();
+  releaseTouchTargets(clock.elapsedTime);
   scrubFrameMoved = 0;
   scrubSpeedSmooth = 0;
   state.mode = 'pet';
@@ -466,9 +511,24 @@ function animate() {
   input.processPending();
   // 4. 眨眼 + 目光与张嘴下颌角叠加（绝对量，快照在 gaze 内部）
   gaze.update({ now: t, dt, headLead: actions.headLead(t) });
-  // 4.2 若玩家按住水柱/吹风机停在耳朵上不动，仍持续向耳朵输送水流/气流物理激励
+  // 4.2 若玩家按住水柱/吹风机停在耳朵上不动，仍持续向耳朵输送水流/气流物理激励；
+  // 同时推进“持续碰脸保持闭眼”与“持续碰右侧白肚皮 1.5 秒触发躺下”计时
   const holdingActive = (state.scrubbing && !state.done && state.mode === 'wash') || state.petting;
   if (holdingActive) {
+    if (isTouchingFace) {
+      gaze.setFaceHold(true, t);
+      dynamics.sustainHappyTail(t);
+    }
+    if (isTouchingBelly && !state.lying && !state.gettingUp && state.mode !== 'showcase') {
+      bellyHoldSec += dt;
+      if (bellyHoldSec >= BELLY_LIE_HOLD_SEC) {
+        bellyHoldSec = 0;
+        isTouchingBelly = false;
+        handleBellyTouch(t);
+      }
+    } else if (!isTouchingBelly) {
+      bellyHoldSec = Math.max(0, bellyHoldSec - dt * 3.5);
+    }
     dynamics.applyToolImpulse({
       now: t,
       local: fur.sharedUniforms.uHitLocal.value,
@@ -476,6 +536,8 @@ function animate() {
       step: state.step,
       mode: state.mode,
     });
+  } else if (isTouchingFace || isTouchingBelly || bellyHoldSec > 0) {
+    releaseTouchTargets(t);
   }
   // 4.3 大耳朵物理反馈 + 尾巴常态微垂慢摇/碰脸开心上扬/躺下切回常规态（快照在 dynamics 内部）
   dynamics.update({ now: t, dt, poseBlend: actions.poseBlend, lookYaw: gaze.eyeCtl.lookYaw });
@@ -638,6 +700,8 @@ model.load().then(() => {
   state.wet = wetness.wet;
   ui.hideLoading();
   ui.refreshUI();
+  // 游戏启动就绪后，屏幕中上部依次弹出两条操作提示对话框
+  ui.showStartupGuide();
   // 首屏模型就绪后再静默预拉真实比格犬音频，避免与 1.68MB GLB 抢占首屏带宽
   prefetchAudioAssets();
 }).catch((err) => {

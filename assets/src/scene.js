@@ -44,7 +44,19 @@ export function createScene(canvas) {
   // 狗整体往前（+Z，朝默认镜头）挪 DOG_Z，高大景物全部留在镜头环绕半径（maxDistance=6.2）之外：
   // 360° 环绕观察小比格时，树冠、狗屋、棚架都不会挡在镜头与狗之间。
   const DOG_Z = 1.8;
-  camera.position.set(2.55, 1.85, 4.35 + DOG_Z);
+  const DEFAULT_CAM_POS = new THREE.Vector3(2.55, 1.85, 4.35 + DOG_Z);
+  const DEFAULT_CAM_TARGET = new THREE.Vector3(0, 0.85, DOG_Z);
+  camera.position.copy(DEFAULT_CAM_POS);
+  let camResetAnim = null;
+
+  function resetCameraView() {
+    camResetAnim = {
+      startPos: camera.position.clone(),
+      startTarget: controls.target.clone(),
+      elapsed: 0,
+      dur: 0.45,
+    };
+  }
 
   function createControls() {
     const c = new OrbitControls(camera, canvas);
@@ -845,6 +857,15 @@ export function createScene(canvas) {
   const _grassDummy = new THREE.Object3D();
   let grassAnimAcc = 0;
   function updateAmbient(t, dt) {
+    // 视角一键复位平滑插值动画
+    if (camResetAnim) {
+      camResetAnim.elapsed += dt;
+      const p = Math.min(1, camResetAnim.elapsed / camResetAnim.dur);
+      const ease = 1 - Math.pow(1 - p, 3);
+      camera.position.lerpVectors(camResetAnim.startPos, DEFAULT_CAM_POS, ease);
+      controls.target.lerpVectors(camResetAnim.startTarget, DEFAULT_CAM_TARGET, ease);
+      if (p >= 1) camResetAnim = null;
+    }
     for (let i = 0; i < bubbles.length; i++) {
       const b = bubbles[i];
       const ph = b.userData.phase;
@@ -928,7 +949,7 @@ export function createScene(canvas) {
   return {
     renderer, scene, camera, sun, parkProps, bubbles,
     PLATFORM_TOP, SHELL_COUNT, isSoftwareGL, DOG_Z,
-    createControls, resetControls, updateAmbient, adaptQuality, resize,
+    createControls, resetControls, resetCameraView, updateAmbient, adaptQuality, resize,
     get controls() { return controls; },
     get maxAnisotropy() { return maxAnisotropyValue; },
     setMaxAnisotropy(v) { maxAnisotropyValue = v; },
