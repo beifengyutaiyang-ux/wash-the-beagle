@@ -128,7 +128,7 @@ window.addEventListener('resize', () => sceneApi.resize());
 // 碰脸与碰肚皮持续态：
 // 1) 交互点刚落到脸上时叫一声+张嘴一次+闭眼；只要一直停在脸上就持续保持闭眼且不再重复叫；离开脸部或松手后睁眼。
 // 2) 交互点停留在或轻扫在右侧整块白色肚皮区域内累计满 1.5 秒即触发侧躺（轻微滑出边缘有短瞬宽容，避免来回轻扫时误清空计时）。
-const BELLY_LIE_HOLD_SEC = 1.5;
+const BELLY_LIE_HOLD_SEC = 1.0;
 let isHittingDog = false;
 let isTouchingFace = false;
 let isTouchingBelly = false;

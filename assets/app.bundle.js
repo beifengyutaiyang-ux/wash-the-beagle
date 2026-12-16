@@ -6,7 +6,9 @@ const GRID_RES = 96;
 const HEAD_Z0 = 0.30, HEAD_Z1 = 0.58;
 function isFaceLocal(p) { return p.z > 0.48 && p.y > 0.18;}
 function isBellyLocal(p) {
-return p.y < -0.17 && p.y > -0.42 && p.z > -0.50 && p.z < 0.06 && p.x > 0.04 && p.x < 0.28;
+if (p.x <= 0.06 || p.z <= -0.82 || p.z >= 0.36 || p.y >= 0.34) return false;
+const minY = (p.z > -0.50 && p.z < 0.06) ? -0.43 : -0.25;
+return p.y > minY;
 }
 function zoneOf(local) {
 const a = Math.atan2(local.x, local.z);
@@ -5544,7 +5546,7 @@ releaseTouchTargets(clock.elapsedTime);
 },
 });
 window.addEventListener('resize', () => sceneApi.resize());
-const BELLY_LIE_HOLD_SEC = 1.5;
+const BELLY_LIE_HOLD_SEC = 1.0;
 let isHittingDog = false;
 let isTouchingFace = false;
 let isTouchingBelly = false;
