@@ -1,9 +1,12 @@
-// audio.js —— Web Audio 音效与温馨午后背景音乐引擎（零外部音频依赖）：
-// 1. playBark(count)：小比格犬声道共振峰合成“汪！”（双声带基频滑音 + 喉腔/吻部双共振峰 + 鼻息气声），
-//    碰脸与庆祝跳叫时自然发声。
-// 2. playStepSwitch(step)：切换冲洗/擦干/吹干工具时的轻脆柔和木琴水滴音。
-// 3. 轻快舒缓的后花园背景音乐（F 大调 92 BPM，温暖尼龙吉他分解和弦 + 轻盈拇指琴旋律 + 柔和低音拨弦 +
+// audio.js —— Web Audio 音效与温馨午后背景音乐引擎：
+// 1. playBark(count)：BDCE 四条真实比格犬原声录音随机混用（防连重，C 号自动单声切片轮换），
+//    碰脸时自然发声；素材未就绪前自动回退兜底合成音。
+// 2. playHowl()：洗完澡结尾庆祝时的真实比格犬悠长仰天长啸“嗷呜呜呜~”。
+// 3. playStepSwitch(step)：切换冲洗/擦干/吹干工具时的轻脆柔和木琴水滴音。
+// 4. 轻快舒缓的后花园背景音乐（F 大调 92 BPM，温暖尼龙吉他分解和弦 + 轻盈拇指琴旋律 + 柔和低音拨弦 +
 //    极轻的午后草坪微风与偶发远景鸟鸣），首次手势自动解锁淡入，支持一键静音与切后台自动暂停。
+// 音频致谢：bark_{b,d,e}.mp3 源自 Freesound `Beagle_Boy_Bark` by n_audioman (CC BY 3.0)；
+//          bark_c.mp3 / beagle_howl.mp3 源自 Freesound by Jace (CC0 Public Domain)。
 
 let ctx = null;
 let masterGain = null;
@@ -20,6 +23,113 @@ let nextNoteTime = 0;
 let currentStep = 0;
 let barCount = 0;
 let muteListeners = [];
+
+// 真实比格犬录音样本库：日常碰脸随机混用 B / D / C / E；洗完澡庆祝播放长嚎 beagle_howl
+const REAL_BARK_SPECS = [
+  { key: 'b', url: './assets/audio/bark_b.mp3', splitMulti: false, gain: 0.92 },
+  { key: 'd', url: './assets/audio/bark_d.mp3', splitMulti: false, gain: 0.92 },
+  { key: 'c', url: './assets/audio/bark_c.mp3', splitMulti: true,  gain: 0.96 },
+  { key: 'e', url: './assets/audio/bark_e.mp3', splitMulti: false, gain: 0.88 },
+];
+const REAL_HOWL_SPEC = { key: 'howl', url: './assets/audio/beagle_howl.mp3', gain: 0.98 };
+const rawAudioBytes = new Map();     // key -> Promise<ArrayBuffer|null>
+const decodedSamples = new Map();    // key -> { buffer, slices, gain }
+let prefetchStarted = false;
+let decodeTriggered = false;
+let lastBarkKey = '';
+let cSliceIdx = 0;
+
+function extractVoiceSlices(buf, splitMulti) {
+  const sr = buf.sampleRate;
+  const ch = buf.getChannelData(0);
+  const win = Math.max(1, Math.floor(sr * 0.015));
+  const nWin = Math.floor(ch.length / win);
+  const env = new Float32Array(nWin);
+  let peak = 0;
+  for (let w = 0; w < nWin; w++) {
+    let sum = 0;
+    const base = w * win;
+    for (let i = 0; i < win; i++) {
+      const v = ch[base + i];
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / win);
+    env[w] = rms;
+    if (rms > peak) peak = rms;
+  }
+  if (!splitMulti) {
+    const thr = peak * 0.04;
+    let s0 = 0, s1 = nWin - 1;
+    while (s0 < nWin - 1 && env[s0] < thr) s0++;
+    while (s1 > s0 && env[s1] < thr) s1--;
+    const start = Math.max(0, (s0 - 1) * 0.015);
+    const end = Math.min(buf.duration, (s1 + 3) * 0.015);
+    return [{ start, dur: Math.max(0.20, end - start) }];
+  }
+  const thrOn = peak * 0.14;
+  const thrOff = peak * 0.05;
+  const slices = [];
+  let inBark = false, bStart = 0, quiet = 0;
+  for (let w = 0; w < nWin; w++) {
+    if (!inBark && env[w] >= thrOn) {
+      inBark = true;
+      bStart = Math.max(0, w - 1);
+      quiet = 0;
+    } else if (inBark) {
+      if (env[w] < thrOff) {
+        quiet++;
+        if (quiet >= 5) {
+          const start = bStart * 0.015;
+          const end = Math.min(buf.duration, (w - quiet + 2) * 0.015);
+          const dur = end - start;
+          if (dur >= 0.12 && dur <= 0.52) slices.push({ start, dur });
+          inBark = false;
+        }
+      } else {
+        quiet = 0;
+      }
+    }
+  }
+  if (inBark) {
+    const start = bStart * 0.015;
+    const dur = buf.duration - start;
+    if (dur >= 0.12 && dur <= 0.55) slices.push({ start, dur });
+  }
+  return slices.length ? slices : [{ start: 0, dur: Math.min(0.42, buf.duration) }];
+}
+
+function prefetchRealAudio() {
+  if (prefetchStarted) return;
+  prefetchStarted = true;
+  const all = [...REAL_BARK_SPECS, REAL_HOWL_SPEC];
+  for (const spec of all) {
+    const p = fetch(spec.url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+    rawAudioBytes.set(spec.key, p);
+  }
+}
+
+function decodeAllRealAudio() {
+  if (decodeTriggered || !ctx) return;
+  decodeTriggered = true;
+  prefetchRealAudio();
+  const all = [...REAL_BARK_SPECS, REAL_HOWL_SPEC];
+  for (const spec of all) {
+    const p = rawAudioBytes.get(spec.key);
+    if (!p) continue;
+    p.then((ab) => {
+      if (!ab || !ctx) return null;
+      return ctx.decodeAudioData(ab.slice(0));
+    }).then((buf) => {
+      if (!buf) return;
+      const slices = spec.key === 'howl'
+        ? [{ start: 0.02, dur: Math.min(2.38, Math.max(1.5, buf.duration - 0.04)) }]
+        : extractVoiceSlices(buf, !!spec.splitMulti);
+      decodedSamples.set(spec.key, { buffer: buf, slices, gain: spec.gain });
+    }).catch(() => {});
+  }
+}
 
 function ensureContext() {
   if (ctx) return ctx;
@@ -70,6 +180,10 @@ function ensureContext() {
   return ctx;
 }
 
+function ensureDecodedSamples() {
+  if (ctx) decodeAllRealAudio();
+}
+
 // 温和的软饱和波形整形曲线（模拟犬类声带轻微粗糙感，去掉电子蜂鸣味）
 let vocalCurve = null;
 function getVocalCurve() {
@@ -100,8 +214,11 @@ let unlockBound = false;
 export function initAudio() {
   if (unlockBound) return;
   unlockBound = true;
+  // 页面初始化阶段即在后台预拉取真实比格犬 MP3，首次触摸时零延迟解码
+  prefetchRealAudio();
   const onGesture = () => {
     unlockAndStart();
+    ensureDecodedSamples();
     if (ctx && ctx.state === 'running') {
       window.removeEventListener('pointerdown', onGesture, true);
       window.removeEventListener('keydown', onGesture, true);
@@ -264,20 +381,126 @@ function triggerSingleBark(startTime, pitchMul = 1.0, vol = 0.62) {
   oscBody.stop(stopAt);
 }
 
+function playRealBarkBuffer(startTime, pitchBias = 1.0, volScale = 1.0) {
+  if (!ctx || !sfxGain) return false;
+  const ready = [];
+  for (const spec of REAL_BARK_SPECS) {
+    if (decodedSamples.has(spec.key)) ready.push(spec.key);
+  }
+  if (!ready.length) return false;
+
+  // 在已就绪的 B / D / C / E 中随机抽取，且避免连续两次重复同一条录音
+  let pool = ready.length > 1 ? ready.filter((k) => k !== lastBarkKey) : ready;
+  const pickedKey = pool[Math.floor(Math.random() * pool.length)];
+  lastBarkKey = pickedKey;
+
+  const entry = decodedSamples.get(pickedKey);
+  const slices = entry.slices;
+  const sl = pickedKey === 'c'
+    ? slices[(cSliceIdx++) % slices.length]
+    : slices[0];
+
+  const t0 = Math.max(ctx.currentTime + 0.008, startTime);
+  const rate = pitchBias * (0.97 + Math.random() * 0.07);
+  const playDur = sl.dur / rate;
+
+  const src = ctx.createBufferSource();
+  src.buffer = entry.buffer;
+  src.playbackRate.value = rate;
+
+  const g = ctx.createGain();
+  const peakGain = entry.gain * volScale;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(peakGain, t0 + 0.006);
+  g.gain.setValueAtTime(peakGain, t0 + Math.max(0.012, playDur - 0.026));
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + playDur + 0.006);
+
+  src.connect(g);
+  g.connect(sfxGain);
+  src.start(t0, sl.start, sl.dur + 0.01);
+  return true;
+}
+
 export function playBark(count = 1) {
   if (muted) return;
   const c = ensureContext();
   if (!c) return;
+  ensureDecodedSamples();
   if (c.state === 'suspended') {
     c.resume().catch(() => {});
   }
   const n = Math.max(1, Math.min(3, count | 0));
   const base = c.currentTime + 0.015;
   for (let i = 0; i < n; i++) {
-    // 连叫两声时第二声微微上扬、节奏紧凑欢快（“汪—汪！”）
-    const pitch = i === 0 ? 1.0 : 1.07 + i * 0.03;
-    const vol = i === 0 ? 0.60 : 0.54;
-    triggerSingleBark(base + i * 0.36, pitch, vol);
+    const pitch = i === 0 ? 1.0 : 1.05 + i * 0.025;
+    const volScale = i === 0 ? 0.92 : 0.84;
+    if (!playRealBarkBuffer(base + i * 0.34, pitch, volScale)) {
+      triggerSingleBark(base + i * 0.36, pitch, 0.58 * volScale);
+    }
+  }
+}
+
+/* ================= 洗完澡庆祝：比格犬悠长仰天长啸“嗷呜呜呜~” ================= */
+function playHowlBufferNow(entry) {
+  if (!ctx || !sfxGain || muted) return;
+  const sl = entry.slices[0];
+  const t0 = ctx.currentTime + 0.02;
+  const rate = 0.99 + Math.random() * 0.04;
+  const playDur = sl.dur / rate;
+
+  const src = ctx.createBufferSource();
+  src.buffer = entry.buffer;
+  src.playbackRate.value = rate;
+
+  const g = ctx.createGain();
+  const peak = entry.gain;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(peak, t0 + 0.045);
+  g.gain.setValueAtTime(peak, t0 + Math.max(0.10, playDur - 0.14));
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + playDur + 0.02);
+
+  src.connect(g);
+  g.connect(sfxGain);
+  // 送一点点到后花园空间回声总线，让仰天长啸更有户外开阔清亮感
+  if (delayNode) {
+    const send = ctx.createGain();
+    send.gain.value = 0.14;
+    g.connect(send);
+    send.connect(delayNode);
+  }
+  src.start(t0, sl.start, sl.dur + 0.02);
+}
+
+export function playHowl() {
+  if (muted) return;
+  const c = ensureContext();
+  if (!c) return;
+  ensureDecodedSamples();
+  if (c.state === 'suspended') {
+    c.resume().catch(() => {});
+  }
+  const ready = decodedSamples.get('howl');
+  if (ready) {
+    playHowlBufferNow(ready);
+    return;
+  }
+  // 若玩家极速洗完澡时样本恰巧还在解码，等待解码完成后立即播放
+  const p = rawAudioBytes.get('howl');
+  if (p) {
+    p.then((ab) => (ab && ctx ? ctx.decodeAudioData(ab.slice(0)) : null))
+      .then((buf) => {
+        if (!buf) return;
+        const entry = {
+          buffer: buf,
+          slices: [{ start: 0.02, dur: Math.min(2.38, Math.max(1.5, buf.duration - 0.04)) }],
+          gain: REAL_HOWL_SPEC.gain,
+        };
+        decodedSamples.set('howl', entry);
+        playHowlBufferNow(entry);
+      })
+      .catch(() => playBark(2));
+  } else {
+    playBark(2);
   }
 }
 

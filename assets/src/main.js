@@ -27,7 +27,7 @@ import { createActions } from './actions.js';
 import { createDynamics } from './dynamics.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
-import { playBark, playStepSwitch, initAudio, toggleMute, isMuted } from './audio.js';
+import { playBark, playHowl, playStepSwitch, initAudio, toggleMute, isMuted } from './audio.js';
 import { GRID_RES, bindLocalFromHit, worldDirToLocal, isFaceLocal, isBellyLocal, zoneOf } from './grid.js';
 
 /* ================= 游戏状态 ================= */
@@ -335,7 +335,14 @@ function checkStepDone() {
     selectStep(!d1 ? 1 : 2);
   }
 }
+let celebrateTimers = [];
+function clearCelebrateTimers() {
+  for (const id of celebrateTimers) clearTimeout(id);
+  celebrateTimers = [];
+}
+
 function completeGame() {
+  clearCelebrateTimers();
   state.done = true;
   state.mode = 'showcase';
   state.scrubbing = false;
@@ -346,22 +353,25 @@ function completeGame() {
   }
   sceneApi.controls.enabled = true;
   ui.refreshUI();
-  // ---- 展示动画：闭眼 + 欢快张嘴连叫两声 + 开心跳两下 ----
+  // ---- 洗完澡展示演出：先开心跳起撒爱心 -> 站稳昂首仰天长啸一声悠长“嗷呜呜呜~” -> 定格宝丽来合影 ----
   gaze.eyeCtl.happyClose = true;
-  playBark(2);
-  gaze.triggerBark(clock.elapsedTime, 2, 0.45);
   model.celebrateQueue = [];
-  model.playAnim('HappyJump', 0.3);
+  model.playAnim('HappyJump', 0.28);
   ui.burstHearts();
-  // HappyJump 一遍约 2 秒，正好跳两下；跳完转到开心张嘴正脸，定格拍快照
-  setTimeout(() => {
-    gaze.eyeCtl.happyClose = false;
-    gaze.eyeCtl.faceCloseUntil = clock.elapsedTime + 0.4;
-    model.playAnim('Bark', 0.25);
-    playBark(1);
-    gaze.triggerBark(clock.elapsedTime, 2, 0.44);
-  }, 2100);
-  setTimeout(() => { takeSnapshot(); }, 2750);
+  // 跳完落地后（约 1.15s）昂首向天发出一声绵长清亮的比格长啸“嗷呜呜呜~”
+  celebrateTimers.push(setTimeout(() => {
+    if (state.mode !== 'showcase') return;
+    model.playAnim('Idle', 0.25);
+    gaze.eyeCtl.happyClose = true;
+    playHowl();
+    gaze.triggerHowl(clock.elapsedTime, 2.38);
+    dynamics.triggerHappyTail(clock.elapsedTime);
+  }, 1150));
+  // 长啸高光尾声定格拍宝丽来快照（完整听完“嗷呜呜~”且定格时小比格幸福仰头微笑）
+  celebrateTimers.push(setTimeout(() => {
+    if (state.mode !== 'showcase') return;
+    takeSnapshot();
+  }, 3350));
 }
 // 把当前画面定格成照片：渲染一帧后立刻读 canvas（同一任务内读取不需要 preserveDrawingBuffer）
 function takeSnapshot() {
@@ -376,6 +386,7 @@ function takeSnapshot() {
   ui.refreshUI();
 }
 function resetWash() {
+  clearCelebrateTimers();
   state.cleanliness = dirt.generate();
   state.wet = wetness.fill(0);
   state.peakWet = 0;
@@ -384,6 +395,7 @@ function resetWash() {
   gaze.eyeCtl.happyClose = false;
   gaze.eyeCtl.faceLiftStart = -1;
   gaze.eyeCtl.barkStart = -1;
+  gaze.eyeCtl.howlStart = -1;
   actions.resetPose();
   dynamics.reset();
   state.wetAvgStart2 = 1; state.wetAvgStart3 = 0.62;
@@ -398,10 +410,12 @@ function resetWash() {
   ui.refreshUI();
 }
 function enterPetMode() {
+  clearCelebrateTimers();
   state.mode = 'pet';
   state.lying = false; state.gettingUp = false;
   gaze.eyeCtl.happyClose = false;
   gaze.eyeCtl.barkStart = -1;
+  gaze.eyeCtl.howlStart = -1;
   actions.resetPose();
   dynamics.reset();
   if (model.animActions.SideLie) { model.animActions.SideLie.timeScale = 1; model.animActions.SideLie.paused = false; }
@@ -501,6 +515,7 @@ window.__beagle = {
   getCleanliness: () => state.cleanliness,
   playAnim: (name, fade) => model.playAnim(name, fade),
   playBark: (count = 1) => { playBark(count); gaze.triggerBark(clock.elapsedTime, count, 0.44); },
+  playHowl: () => { playHowl(); gaze.triggerHowl(clock.elapsedTime, 2.38); dynamics.triggerHappyTail(clock.elapsedTime); },
   reactFace: () => handleFaceTouch(clock.elapsedTime),
   reactBelly: () => handleBellyTouch(clock.elapsedTime),
   get tailHappyAmt() { return dynamics.happyAmt; },

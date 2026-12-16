@@ -252,8 +252,9 @@ export function createDynamics({ state, model }) {
     const curWagFreq = THREE.MathUtils.lerp(3.4, 9.6, happyAmt);
     wagPhase = (wagPhase + safeDt * curWagFreq) % (Math.PI * 200);
 
-    // 站立非展示时完全接管尾巴，侧躺/起身时随 (1 - poseBlend) 平滑让权给 actions.js
-    const showcaseMute = (state.mode === 'showcase' || state.mode === 'photo') ? 0 : 1;
+    // 站立非展示时完全接管尾巴；洗完澡仰天长啸展示期间若处于 happyUntil 开心上扬，也同步高举欢快摇尾；
+    // 侧躺/起身时随 (1 - poseBlend) 平滑让权给 actions.js
+    const showcaseMute = (state.mode === 'photo' || (state.mode === 'showcase' && now >= happyUntil && happyAmt < 0.02)) ? 0 : 1;
     const tailWeight = (1 - poseBlend) * showcaseMute;
 
     if (tailWeight > 0.001) {

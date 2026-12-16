@@ -35,6 +35,8 @@ export function createGaze({ state, camera, model}) {
     barkStart: -1,     // 程序化张嘴叫声起点
     barkCount: 1,      // 连叫声数（1 或 2 声）
     barkPeak: 0.34,    // 单次最大张嘴弧度
+    howlStart: -1,     // 洗完澡仰天长啸起点（抬头仰天 + 绵长“嗷呜”张嘴）
+    howlDur: 2.35,     // 仰天长啸总时长（秒）
     jawOpen: 0,        // 当前帧实际张嘴总弧度（供诊断读数）
     lookYaw: 0, lookPitch: 0,
     targetYaw: 0, targetPitch: 0, // 本帧算出的目标角（诊断钩子用）
@@ -118,6 +120,12 @@ export function createGaze({ state, camera, model}) {
     eyeCtl.barkCount = Math.max(1, Math.min(3, count | 0));
     eyeCtl.barkPeak = peak;
   }
+  // 触发洗完澡庆祝的“仰天长啸”姿态（高高仰头朝向天空 + 眯眼 + 绵长“嗷呜”张嘴）
+  function triggerHowl(now, dur = 2.35) {
+    eyeCtl.howlStart = now;
+    eyeCtl.howlDur = Math.max(1.2, dur);
+    eyeCtl.barkStart = -1;
+  }
   function reactFace(now) {
     if (now - lastFaceReactAt < 0.9) return false;
     lastFaceReactAt = now;
@@ -131,13 +139,31 @@ export function createGaze({ state, camera, model}) {
     return true;
   }
 
+  // 计算本帧仰天长啸强度 0~1（0.32s 优雅仰头 -> 中段高举长啸微起伏 -> 末尾 0.48s 柔顺回正）
+  function computeHowlEnvelope(t) {
+    if (eyeCtl.howlStart < 0) return 0;
+    const elapsed = t - eyeCtl.howlStart;
+    const dur = eyeCtl.howlDur;
+    if (elapsed < 0 || elapsed >= dur) {
+      if (elapsed >= dur) eyeCtl.howlStart = -1;
+      return 0;
+    }
+    const rise = smoothstep(0, 0.32, elapsed);
+    const fall = 1 - smoothstep(Math.max(0.4, dur - 0.48), dur, elapsed);
+    const wave = 1 + 0.05 * Math.sin(elapsed * 7.5);
+    return THREE.MathUtils.clamp(rise * fall * wave, 0, 1.05);
+  }
+
   // 计算本帧期望的下颌总张嘴弧度（0=闭嘴 ~ 0.48=大张嘴汪汪）：
-  // 1) triggerBark 驱动的脉冲（碰脸、HappyJump 庆祝连叫）；
-  // 2) Bark 动画期间补齐双声“汪-汪！”与开心哈气笑脸（原 Bark clip 只在第 0.25s
-  //    微微张 16° 就合上了，2750ms 拍宝丽来快照时嘴已是闭着的；补齐第二声和开心哈气后，
-  //    叫声全程真张嘴，定格拍照也能拍到露粉舌头的开心笑脸）。
-  function computeDesiredJawOpen(t) {
+  // 1) triggerHowl 驱动的洗完澡仰天长啸持续张嘴（圆润“嗷呜”口型 + 轻声带微颤）；
+  // 2) triggerBark 驱动的脉冲（碰脸、庆祝连叫）；
+  // 3) Bark 动画期间补齐双声“汪-汪！”与开心哈气笑脸。
+  function computeDesiredJawOpen(t, howlEnv = 0) {
     let open = 0;
+    if (howlEnv > 0.01) {
+      const vib = 0.032 * Math.sin((t - eyeCtl.howlStart) * 14.0);
+      open = Math.max(open, (0.37 + vib) * Math.min(1, howlEnv));
+    }
     if (eyeCtl.barkStart >= 0) {
       const elapsed = t - eyeCtl.barkStart;
       const dur = 0.34, stride = 0.42;
@@ -266,12 +292,27 @@ export function createGaze({ state, camera, model}) {
       _neckBaseQ.copy(neckBone.quaternion);
       _headBaseQ.copy(headBone.quaternion);
       gazeApplied = true;
-      // 张嘴叫声同步带一点点欢快扬头（负俯仰 = 微微扬起鼻头）
-      const desiredJaw = computeDesiredJawOpen(t);
-      const barkHeadPerk = -0.09 * desiredJaw;
+      // 张嘴叫声同步带一点点欢快扬头（负俯仰 = 微微扬起鼻头）；
+      // 洗完澡仰天长啸时绕狗身自身局部水平右轴高高仰头向天（约 38°），不随相机视角偏歪
+      const howlEnv = computeHowlEnvelope(t);
+      const desiredJaw = computeDesiredJawOpen(t, howlEnv);
+      const barkHeadPerk = -0.09 * desiredJaw * (1 - Math.min(1, howlEnv));
+      const gazeDamp = 1 - 0.85 * Math.min(1, howlEnv);
       const NECK_SHARE = 0.55;
-      applyWorldDelta(neckBone, eyeCtl.lookYaw * NECK_SHARE, eyeCtl.lookPitch * NECK_SHARE);
-      applyWorldDelta(headBone, eyeCtl.lookYaw * (1 - NECK_SHARE), eyeCtl.lookPitch * (1 - NECK_SHARE) + bob + headLead + faceLift + barkHeadPerk);
+      applyWorldDelta(neckBone, eyeCtl.lookYaw * NECK_SHARE * gazeDamp, eyeCtl.lookPitch * NECK_SHARE * gazeDamp);
+      applyWorldDelta(headBone, eyeCtl.lookYaw * (1 - NECK_SHARE) * gazeDamp, eyeCtl.lookPitch * (1 - NECK_SHARE) * gazeDamp + bob + headLead + faceLift + barkHeadPerk);
+
+      if (howlEnv > 0.001) {
+        // 狗身正前方在 dogGroup 局部 +Z，局部水平右轴为 dogGroup 局部 +X（转成世界方向），
+        // 绕狗身左/右轴负角旋转即为头颈笔直向上仰望天空
+        _v4.set(1, 0, 0).applyQuaternion(dogGroup.quaternion);
+        _v4.y = 0;
+        if (_v4.lengthSq() < 0.001) _v4.set(1, 0, 0); else _v4.normalize();
+        _pitchAxis.copy(_v4);
+        const skyPitch = -0.66 * howlEnv; // 约 38° 昂首仰天长啸（Neck 55% + Head 45%）
+        applyWorldDelta(neckBone, 0, skyPitch * 0.55);
+        applyWorldDelta(headBone, 0, skyPitch * 0.45);
+      }
 
       // 下颌张嘴叠加（同样走“快照纯动画姿态 -> 叠加差值 -> 渲染后还原”，防累积）：
       // Jaw 局部 +X 轴即下颌铰链开合轴；先扣掉 Bark clip 当前帧自带的微小张角，避免双倍叠加
@@ -308,7 +349,7 @@ export function createGaze({ state, camera, model}) {
   }
 
   return {
-    eyeCtl, triggerBlink, triggerBark, reactFace, update, restorePose,
+    eyeCtl, triggerBlink, triggerBark, triggerHowl, reactFace, update, restorePose,
     get lookState() {
       return { yaw: eyeCtl.lookYaw, pitch: eyeCtl.lookPitch, targetYaw: eyeCtl.targetYaw, targetPitch: eyeCtl.targetPitch, jawOpen: eyeCtl.jawOpen, gazeApplied, lying: state.lying, gettingUp: state.gettingUp};
     },
