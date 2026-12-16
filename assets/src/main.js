@@ -724,18 +724,29 @@ window.__beagleDiag = {
 };
 
 /* ================= 启动 ================= */
-model.load().then(() => {
-  state.washStartAt = performance.now();
-  state.cleanliness = dirt.cleanliness;
-  state.wet = wetness.wet;
-  ui.hideLoading();
-  ui.refreshUI();
-  // 游戏启动就绪后，屏幕中上部依次弹出两条操作提示对话框
-  ui.showStartupGuide();
-  // 首屏模型就绪后再静默预拉真实比格犬音频，避免与 1.68MB GLB 抢占首屏带宽
-  prefetchAudioAssets();
-}).catch((err) => {
-  console.error(err);
-  ui.showLoadingError('小比格没能接过来', '模型加载失败，请刷新页面再试。');
-});
+function startModelLoad() {
+  ui.setLoadingProgress(15, '正在接小比格来后花园洗澡…', '已就绪，开始下载小比格模型');
+  model.load((pct, title, sub) => {
+    ui.setLoadingProgress(pct, title, sub);
+  }).then(() => {
+    state.washStartAt = performance.now();
+    state.cleanliness = dirt.cleanliness;
+    state.wet = wetness.wet;
+    ui.setLoadingProgress(100, '准备完成！', '欢迎来到午后小花园');
+    ui.hideLoading();
+    ui.refreshUI();
+    // 游戏启动就绪后，屏幕中上部依次弹出两条操作提示对话框
+    ui.showStartupGuide();
+    // 首屏模型就绪后再静默预拉真实比格犬音频，避免与模型抢占首屏带宽
+    prefetchAudioAssets();
+  }).catch((err) => {
+    console.error(err);
+    ui.showLoadingError('小比格路上堵车啦', '网络不太稳定，点下方按钮重试即可。', () => {
+      const btn = document.getElementById('loading-retry');
+      if (btn) btn.style.display = 'none';
+      startModelLoad();
+    });
+  });
+}
+startModelLoad();
 animate();

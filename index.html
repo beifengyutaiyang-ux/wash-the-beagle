@@ -6,7 +6,24 @@
     <meta name="color-scheme" content="light" />
     <link rel="icon" href="data:," />
     <title>洗洗比格犬</title>
-    <!-- UI 样式在 assets/style.css，index.html 只留 DOM 壳子 -->
+    <!-- 首屏防白屏内联关键样式：不等外部 CSS/JS 下载完，0ms 立刻呈现温暖进度卡片 -->
+    <style>
+      html,body{margin:0;height:100%;overflow:hidden;background:#dbf2fa;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+      #loading{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:24px;background:linear-gradient(180deg,#9dd8f4 0%,#dbf2fa 48%,#fff4dc 100%);color:#2c3e35;transition:opacity .45s ease}
+      #loading.hide{opacity:0;pointer-events:none}
+      .load-card{width:min(86vw,340px);padding:26px 24px 22px;border-radius:28px;background:rgba(255,255,255,.86);border:1.5px solid rgba(255,255,255,.96);box-shadow:0 18px 42px -8px rgba(45,86,74,.20);text-align:center;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+      .load-badge{width:62px;height:62px;margin:0 auto 14px;border-radius:20px;display:flex;align-items:center;justify-content:center;background:linear-gradient(155deg,#fff6df 0%,#ffe0a3 100%);box-shadow:0 8px 20px -4px rgba(226,158,56,.34),inset 0 2px 0 rgba(255,255,255,.85);animation:loadBob 1.7s ease-in-out infinite}
+      @keyframes loadBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+      #loading .t1{font-size:18px;font-weight:800;color:#274036;letter-spacing:.01em}
+      .load-bar{margin:16px 0 9px;height:10px;border-radius:999px;background:rgba(52,130,115,.12);overflow:hidden;box-shadow:inset 0 1px 2px rgba(24,52,44,.10)}
+      .load-fill{height:100%;width:5%;border-radius:999px;background:linear-gradient(90deg,#3ec5d6 0%,#35b878 55%,#f3b046 100%);transition:width .22s ease-out}
+      .load-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:#5a7469}
+      #loading-pct{font-weight:800;color:#278b73;font-variant-numeric:tabular-nums;flex:0 0 auto}
+      #loading-sub{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #loading-retry{display:none;margin:16px auto 0;align-items:center;justify-content:center;font:inherit;font-size:14px;font-weight:800;color:#fff;background:linear-gradient(160deg,#4cc2f0 0%,#269cd8 100%);border:0;border-radius:999px;padding:10px 26px;min-height:42px;cursor:pointer;box-shadow:0 8px 20px -4px rgba(38,156,216,.48)}
+      #loading-retry:active{transform:scale(.96)}
+    </style>
+    <!-- 完整 UI 样式（非首屏加载界面部分） -->
     <link rel="stylesheet" href="./assets/style.css" />
     <script type="importmap">
       {
@@ -20,22 +37,7 @@
     <link rel="modulepreload" href="./assets/vendor/three.module.js" />
     <link rel="modulepreload" href="./assets/vendor/addons/loaders/GLTFLoader.js" />
     <link rel="modulepreload" href="./assets/vendor/addons/controls/OrbitControls.js" />
-    <link rel="modulepreload" href="./assets/src/main.js" />
-    <link rel="modulepreload" href="./assets/src/scene.js" />
-    <link rel="modulepreload" href="./assets/src/model.js" />
-    <link rel="modulepreload" href="./assets/src/model-parts.js" />
-    <link rel="modulepreload" href="./assets/src/model-rig.js" />
-    <link rel="modulepreload" href="./assets/src/fur.js" />
-    <link rel="modulepreload" href="./assets/src/grid.js" />
-    <link rel="modulepreload" href="./assets/src/dirt.js" />
-    <link rel="modulepreload" href="./assets/src/wetness.js" />
-    <link rel="modulepreload" href="./assets/src/tools.js" />
-    <link rel="modulepreload" href="./assets/src/input.js" />
-    <link rel="modulepreload" href="./assets/src/gaze.js" />
-    <link rel="modulepreload" href="./assets/src/actions.js" />
-    <link rel="modulepreload" href="./assets/src/dynamics.js" />
-    <link rel="modulepreload" href="./assets/src/ui.js" />
-    <link rel="modulepreload" href="./assets/src/audio.js" />
+    <link rel="modulepreload" href="./assets/app.bundle.js" />
   </head>
   <body>
     <canvas id="scene"></canvas>
@@ -240,18 +242,82 @@
 
     <div id="flash"></div>
 
-    <!-- 加载层 -->
-    <div id="loading">
-      <div class="spinner"></div>
-      <div class="t1">正在接小比格来后花园洗澡…</div>
-      <div class="t2" id="loading-sub">加载 3D 模型与公园场景中，马上就好</div>
+    <!-- 加载层（0ms 立即可见，带实时百分比进度条与弱网一键重试） -->
+    <div id="loading" role="status" aria-live="polite">
+      <div class="load-card">
+        <div class="load-badge" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+            <ellipse cx="18" cy="23.5" rx="7.6" ry="6.2" fill="#f08f8a"/>
+            <ellipse cx="9.6" cy="15.2" rx="3.3" ry="4.1" transform="rotate(-22 9.6 15.2)" fill="#f08f8a"/>
+            <ellipse cx="15.2" cy="11.5" rx="3.1" ry="4.2" transform="rotate(-7 15.2 11.5)" fill="#f08f8a"/>
+            <ellipse cx="21.2" cy="11.5" rx="3.1" ry="4.2" transform="rotate(7 21.2 11.5)" fill="#f08f8a"/>
+            <ellipse cx="26.6" cy="15.2" rx="3.3" ry="4.1" transform="rotate(22 26.6 15.2)" fill="#f08f8a"/>
+          </svg>
+        </div>
+        <div class="t1" id="loading-title">正在接小比格来后花园洗澡…</div>
+        <div class="load-bar"><div class="load-fill" id="loading-fill"></div></div>
+        <div class="load-meta">
+          <span id="loading-sub">正在加载游戏引擎…</span>
+          <span id="loading-pct">5%</span>
+        </div>
+        <button type="button" id="loading-retry">重新加载</button>
+      </div>
     </div>
     <script>
-      import('./assets/src/main.js').catch((err) => {
-        console.error(err);
-        var sub = document.getElementById('loading-sub');
-        if (sub) sub.textContent = '页面脚本加载失败，请刷新页面再试。';
-      });
+      (function () {
+        var curPct = 5;
+        var fill = document.getElementById('loading-fill');
+        var pctEl = document.getElementById('loading-pct');
+        var titleEl = document.getElementById('loading-title');
+        var subEl = document.getElementById('loading-sub');
+        var retryBtn = document.getElementById('loading-retry');
+        window.__setLoadProgress = function (pct, title, sub) {
+          var p = Math.max(curPct, Math.min(100, Math.round(pct)));
+          curPct = p;
+          if (fill) fill.style.width = p + '%';
+          if (pctEl) pctEl.textContent = p + '%';
+          if (title && titleEl) titleEl.textContent = title;
+          if (sub && subEl) subEl.textContent = sub;
+        };
+        window.__showLoadError = function (title, sub, onRetry) {
+          if (window.__clearLoadSlowTimer) window.__clearLoadSlowTimer();
+          if (title && titleEl) titleEl.textContent = title;
+          if (sub && subEl) subEl.textContent = sub;
+          if (retryBtn) {
+            retryBtn.style.display = 'inline-flex';
+            retryBtn.onclick = function () {
+              curPct = 5;
+              if (fill) fill.style.width = '5%';
+              if (pctEl) pctEl.textContent = '5%';
+              retryBtn.style.display = 'none';
+              if (onRetry) onRetry(); else location.reload();
+            };
+          }
+        };
+        var slowTimer = setTimeout(function () {
+          if (curPct < 35 && subEl) subEl.textContent = '当前网络稍慢，正在努力加载资源…';
+        }, 7000);
+        window.__clearLoadSlowTimer = function () {
+          if (slowTimer) { clearTimeout(slowTimer); slowTimer = 0; }
+        };
+        function boot(attempt) {
+          window.__setLoadProgress(attempt > 0 ? 8 : 10, null, attempt > 0 ? '网络波动，正在重试加载脚本…' : '正在加载游戏脚本…');
+          import('./assets/app.bundle.js').catch(function (err) {
+            console.error(err);
+            if (attempt < 1) {
+              setTimeout(function () { boot(attempt + 1); }, 900);
+            } else {
+              window.__showLoadError('网络不太稳定', '页面脚本加载失败，点下方按钮重试即可。', function () { boot(0); });
+            }
+          });
+        }
+        boot(0);
+        if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+          window.addEventListener('load', function () {
+            navigator.serviceWorker.register('./sw.js').catch(function () {});
+          });
+        }
+      })();
     </script>
   </body>
 </html>

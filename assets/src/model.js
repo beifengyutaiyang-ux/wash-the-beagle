@@ -76,9 +76,73 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl }) {
     return true;
   }
 
-  async function load() {
+  const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+
+  async function fetchArrayBufferWithProgress(url, { onBytes, onRetry, expectedBytes = 1051520, maxRetries = 2, timeoutMs = 28000 } = {}) {
+    let lastErr = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        if (onRetry) onRetry(attempt, maxRetries);
+        await new Promise((r) => setTimeout(r, 700 * attempt));
+      }
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : 0;
+      try {
+        const res = await fetch(url, { signal: ctrl ? ctrl.signal : undefined, cache: 'default' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const headerLen = parseInt(res.headers.get('content-length') || '0', 10);
+        const total = headerLen > 0 ? headerLen : expectedBytes;
+        if (res.body && res.body.getReader) {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let loaded = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            loaded += value.byteLength;
+            if (onBytes) onBytes(loaded, Math.max(total, loaded));
+          }
+          const merged = new Uint8Array(loaded);
+          let off = 0;
+          for (let i = 0; i < chunks.length; i++) {
+            merged.set(chunks[i], off);
+            off += chunks[i].byteLength;
+          }
+          if (timer) clearTimeout(timer);
+          return merged.buffer;
+        }
+        const buf = await res.arrayBuffer();
+        if (onBytes) onBytes(buf.byteLength, buf.byteLength);
+        if (timer) clearTimeout(timer);
+        return buf;
+      } catch (err) {
+        if (timer) clearTimeout(timer);
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('模型下载失败');
+  }
+
+  async function load(onProgress) {
+    const report = (pct, title, sub) => { if (onProgress) onProgress(pct, title, sub); };
     const loader = new GLTFLoader();
-    const gltf = await loader.loadAsync(modelUrl);
+    report(18, '正在接小比格来后花园洗澡…', '正在下载 3D 模型…');
+    const buffer = await fetchArrayBufferWithProgress(modelUrl, {
+      onBytes: (loaded, total) => {
+        const ratio = Math.min(1, loaded / Math.max(total, 1));
+        const pct = 18 + Math.round(ratio * 66); // 18% -> 84%
+        const kbNow = Math.round(loaded / 1024);
+        const kbTot = Math.round(total / 1024);
+        report(pct, '正在接小比格来后花园洗澡…', `下载小比格模型 ${kbNow} KB / ${kbTot} KB`);
+      },
+      onRetry: (attempt, maxRetries) => {
+        report(20, '网络稍有波动，正在自动重连…', `第 ${attempt}/${maxRetries} 次重试下载小比格模型`);
+      },
+    });
+    report(86, '小比格到啦，正在梳毛准备…', '解析 3D 骨骼与贴图');
+    await nextFrame();
+    const gltf = await loader.parseAsync(buffer, './assets/');
 
     gltf.scene.traverse((o) => { if (o.isMesh && !dogMesh) dogMesh = o; });
     if (!dogMesh) throw new Error('模型里没找到网格');
@@ -158,6 +222,8 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl }) {
     setupAnimations(gltf);
 
     // 6. 重绘贴图旧眼 + 各向异性过滤
+    report(91, '小比格到啦，正在梳毛准备…', '整理五官与毛发细节');
+    await nextFrame();
     const furMat = Array.isArray(dogMesh.material) ? dogMesh.material[0] : dogMesh.material;
     repaintPaintedEyes(furMat);
     const furTexture = furMat.map;
@@ -177,6 +243,8 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl }) {
     fur.patchBaseFur(furMat);
 
     // 8. 壳层毛发（共享几何、骨架与 Shader Program 缓存键，1 次 GPU 编译复用全部壳层）
+    report(96, '马上就好啦…', '准备绒毛与阳光花园场景');
+    await nextFrame();
     const noiseTex = fur.makeFurNoiseTexture();
     for (let i = 1; i <= sceneApi.SHELL_COUNT; i++) {
       const t = i / sceneApi.SHELL_COUNT;
@@ -194,6 +262,7 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl }) {
 
     // 9. 预编译场景与毛发着色器，避免加载完第一帧交互瞬间卡顿
     try { sceneApi.renderer.compile(sceneApi.scene, sceneApi.camera); } catch (e) { /* 忽略软渲染异常 */ }
+    report(100, '准备完成！', '欢迎来到午后小花园');
   }
 
   return {

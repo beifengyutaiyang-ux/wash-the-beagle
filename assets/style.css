@@ -655,37 +655,7 @@ body {
   100% { transform: translateY(-52vh) translateX(var(--sway, 30px)) rotate(24deg) scale(1.2); opacity: 0; }
 }
 
-/* ---------- 暖午后后花园加载层 ---------- */
-#loading {
-  position: fixed;
-  inset: 0;
-  z-index: 80;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  background: linear-gradient(180deg, #9dd8f4 0%, #dbf2fa 48%, #fff4dc 100%);
-  color: #2c3e35;
-  text-align: center;
-  padding: 24px;
-  transition: opacity .5s ease;
-}
-#loading.hide { opacity: 0; pointer-events: none; }
-.spinner {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  border: 6px solid rgba(255, 255, 255, 0.65);
-  border-top-color: #f0a43b;
-  border-right-color: #38b86d;
-  box-shadow: 0 10px 24px rgba(54, 92, 72, 0.16);
-  animation: spin 0.9s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-#loading .t1 { font-size: 20px; font-weight: 800; }
-#loading .t2 { font-size: 14px; color: #5b7266; }
-
+/* ---------- 加载层关键样式已内联至 index.html（0ms 防白屏），此处仅保留动效无障碍降级 ---------- */
 @media (max-width: 390px) {
   .stage-chip { padding: 5px 9px; gap: 4px; }
   .stage-name { font-size: 12.5px; }
@@ -697,6 +667,6 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .heart, #photo-card, .spinner, .tool-btn.pop .tool-card { animation: none !important; }
-  .stage-chip, .tool-card, .tool-icon, .side-btn, #guide-toast, .zone-chip { transition: none; }
+  .heart, #photo-card, .load-badge, .tool-btn.pop .tool-card { animation: none !important; }
+  .stage-chip, .tool-card, .tool-icon, .side-btn, #guide-toast, .zone-chip, .load-fill { transition: none; }
 }

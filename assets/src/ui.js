@@ -173,13 +173,40 @@ export function createUI({
     }
   });
 
-  function hideLoading() { document.getElementById('loading').classList.add('hide'); }
-  function showLoadingError(title, sub) {
-    const spin = document.querySelector('#loading .spinner');
-    if (spin) spin.style.display = 'none';
+  function setLoadingProgress(pct, title, sub) {
+    if (window.__setLoadProgress) {
+      window.__setLoadProgress(pct, title, sub);
+      return;
+    }
+    const p = Math.max(0, Math.min(100, Math.round(pct)));
+    const fill = $('loading-fill');
+    if (fill) fill.style.width = p + '%';
+    const pctEl = $('loading-pct');
+    if (pctEl) pctEl.textContent = p + '%';
+    const t1 = document.querySelector('#loading .t1');
+    if (title && t1) t1.textContent = title;
+    const subEl = $('loading-sub');
+    if (sub && subEl) subEl.textContent = sub;
+  }
+  function hideLoading() {
+    if (window.__clearLoadSlowTimer) window.__clearLoadSlowTimer();
+    const el = $('loading');
+    if (el) el.classList.add('hide');
+  }
+  function showLoadingError(title, sub, onRetry) {
+    if (window.__showLoadError) {
+      window.__showLoadError(title, sub, onRetry);
+      return;
+    }
     const t1 = document.querySelector('#loading .t1');
     if (t1) t1.textContent = title;
-    document.getElementById('loading-sub').textContent = sub;
+    const subEl = $('loading-sub');
+    if (subEl) subEl.textContent = sub;
+    const btn = $('loading-retry');
+    if (btn) {
+      btn.style.display = 'inline-flex';
+      btn.onclick = () => (onRetry ? onRetry() : location.reload());
+    }
   }
   function showPhoto(dataUrl, secs) {
     if (dataUrl) document.getElementById('photo-img').src = dataUrl;
@@ -223,7 +250,7 @@ export function createUI({
   }
 
   return {
-    refreshUI, showStartupGuide, hideLoading, showLoadingError,
+    refreshUI, showStartupGuide, setLoadingProgress, hideLoading, showLoadingError,
     showPhoto, showWashPanels, showPetPanel, burstHearts,
   };
 }
