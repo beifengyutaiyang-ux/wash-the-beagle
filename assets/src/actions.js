@@ -390,18 +390,21 @@ export function createActions({ state, model, now }) {
     out.headSideYaw = -rollSign * 0.55 * headDropRad * headRollEase;
     out.headSideRoll = rollSign * 0.45 * headDropRad * headRollEase;
 
-    out.uEarBaseX = 0.10 * headRollEase;
-    out.uEarBaseZ = rollSign * 0.24 * headRollEase;
+    out.uEarBaseX = 0.08 * headRollEase;
+    out.uEarBaseZ = rollSign * 0.14 * headRollEase;
     out.uEarTipX = 0.05 * headRollEase;
-    out.uEarTipZ = rollSign * 0.16 * headRollEase;
+    out.uEarTipZ = rollSign * 0.12 * headRollEase;
     out.lEarBaseX = 0.04 * headRollEase;
-    out.lEarBaseZ = -rollSign * 0.18 * headRollEase;
+    out.lEarBaseZ = -rollSign * 0.26 * headRollEase;
 
-    out.tail0X = 0.06 * rollEase;
+    // 配合已重绑到真实尾根的尾巴，侧躺时从尾根顺草向后舒展垂放并轻柔慢摇，绝不违和直翘
+    out.tail0X = -1.32 * rollEase;
     out.tail0Z = rollSign * 0.08 * rollEase;
-    out.tail1Y = 0.06 * wag;
+    out.tail1X = -0.42 * rollEase;
+    out.tail1Y = 0.05 * wag;
     out.tail1Z = rollSign * 0.11 * wag;
-    out.tail2Y = 0.08 * wag;
+    out.tail2X = -0.06 * rollEase;
+    out.tail2Y = 0.07 * wag;
     out.tail2Z = rollSign * 0.15 * Math.sin(t * 2.9 - 0.45) * settle;
     return out;
   }
@@ -435,7 +438,7 @@ export function createActions({ state, model, now }) {
     let uRTx, uRTz, uRSx, uRSz, uRPx, uRPz, lRTx, lRTz, lRSx, lRPx;
     let neckX, neckY, neckZ, headX, headY, headZ;
     let uEarBaseX, uEarBaseZ, uEarTipX, uEarTipZ, lEarBaseX, lEarBaseZ;
-    let tail0X, tail0Z, tail1Y, tail1Z, tail2Y, tail2Z;
+    let tail0X, tail0Z, tail1X, tail1Y, tail1Z, tail2X, tail2Y, tail2Z;
 
     if (phase === 'standingUp' && state.gettingUp) {
       // 以进入起身瞬间的躺姿为严格连续起点，呼吸摇尾在阶段一内自然收止
@@ -558,8 +561,10 @@ export function createActions({ state, model, now }) {
       const tailFade = (1 - 0.7 * s2) * (1 - s3);
       tail0X = base.tail0X * tailFade;
       tail0Z = base.tail0Z * tailFade;
+      tail1X = base.tail1X * tailFade;
       tail1Y = base.tail1Y * tailFade;
       tail1Z = base.tail1Z * tailFade;
+      tail2X = base.tail2X * tailFade;
       tail2Y = base.tail2Y * tailFade;
       tail2Z = base.tail2Z * tailFade;
     } else {
@@ -592,8 +597,8 @@ export function createActions({ state, model, now }) {
       lEarBaseX = p.lEarBaseX; lEarBaseZ = p.lEarBaseZ;
 
       tail0X = p.tail0X; tail0Z = p.tail0Z;
-      tail1Y = p.tail1Y; tail1Z = p.tail1Z;
-      tail2Y = p.tail2Y; tail2Z = p.tail2Z;
+      tail1X = p.tail1X; tail1Y = p.tail1Y; tail1Z = p.tail1Z;
+      tail2X = p.tail2X; tail2Y = p.tail2Y; tail2Z = p.tail2Z;
     }
 
     poseApplied = true;
@@ -652,8 +657,8 @@ export function createActions({ state, model, now }) {
 
     // 6. Tail
     blendBoneFromRest(BONE_MAP.tail[0], tail0X, 0, tail0Z, masterWeight);
-    blendBoneFromRest(BONE_MAP.tail[1], 0, tail1Y, tail1Z, masterWeight);
-    blendBoneFromRest(BONE_MAP.tail[2], 0, tail2Y, tail2Z, masterWeight);
+    blendBoneFromRest(BONE_MAP.tail[1], tail1X, tail1Y, tail1Z, masterWeight);
+    blendBoneFromRest(BONE_MAP.tail[2], tail2X, tail2Y, tail2Z, masterWeight);
   }
 
   function restorePose() {

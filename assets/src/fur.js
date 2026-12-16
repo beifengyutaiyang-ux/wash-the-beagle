@@ -20,7 +20,14 @@ import { HEAD_Z0, HEAD_Z1, smoothstep} from './grid.js';
 export const FUR_LEN_DRY = 0.042; // 干毛长只比全湿毛长略长一点
 export const FUR_LEN_WET = 0.028; // 全湿毛长，湿了贴伏变短
 
-export function createFur({ eyeCenters}) {
+export function createFur({ eyeCenters, pawCenters = [] }) {
+  const defaultPaws = [
+    [ 0.240, -0.874,  0.352],
+    [-0.242, -0.874,  0.348],
+    [ 0.233, -0.874, -0.786],
+    [-0.231, -0.874, -0.787],
+  ];
+  const paws = pawCenters.length >= 4 ? pawCenters : defaultPaws;
   const sharedUniforms = {
     uWet: { value: 0 },
     // 深灰偏泥灰：在胸前和头部白毛上清晰醒目，与湿透后的清爽浅灰拉开鲜明层次
@@ -40,6 +47,10 @@ export function createFur({ eyeCenters}) {
     uHeadZ: { value: new THREE.Vector2(HEAD_Z0, HEAD_Z1) },
     uEyeA: { value: new THREE.Vector3(eyeCenters[0][0], eyeCenters[0][1], eyeCenters[0][2])},
     uEyeB: { value: new THREE.Vector3(eyeCenters[1][0], eyeCenters[1][1], eyeCenters[1][2])},
+    uPaw0: { value: new THREE.Vector2(paws[0][0], paws[0][2]) },
+    uPaw1: { value: new THREE.Vector2(paws[1][0], paws[1][2]) },
+    uPaw2: { value: new THREE.Vector2(paws[2][0], paws[2][2]) },
+    uPaw3: { value: new THREE.Vector2(paws[3][0], paws[3][2]) },
   };
   // 毛长曲线：干 0.042 只比全湿 0.028 略长，湿度上来后平滑贴伏变短
   function furLengthForWet(wet) {
@@ -169,8 +180,12 @@ export function createFur({ eyeCenters}) {
       shader.uniforms.uHeadZ = sharedUniforms.uHeadZ;
       shader.uniforms.uEyeA = sharedUniforms.uEyeA;
       shader.uniforms.uEyeB = sharedUniforms.uEyeB;
+      shader.uniforms.uPaw0 = sharedUniforms.uPaw0;
+      shader.uniforms.uPaw1 = sharedUniforms.uPaw1;
+      shader.uniforms.uPaw2 = sharedUniforms.uPaw2;
+      shader.uniforms.uPaw3 = sharedUniforms.uPaw3;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vShellUv;\nuniform float uShellT;\nuniform float uFurLen;\nuniform float uFlutter;\nuniform float uTime;\nuniform vec2 uHeadZ;\nuniform vec3 uHitLocal;\nuniform vec3 uPushDir;\nuniform float uPushAmt;\nuniform vec3 uEyeA;\nuniform vec3 uEyeB;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vShellUv;\nuniform float uShellT;\nuniform float uFurLen;\nuniform float uFlutter;\nuniform float uTime;\nuniform vec2 uHeadZ;\nuniform vec3 uHitLocal;\nuniform vec3 uPushDir;\nuniform float uPushAmt;\nuniform vec3 uEyeA;\nuniform vec3 uEyeB;\nuniform vec2 uPaw0;\nuniform vec2 uPaw1;\nuniform vec2 uPaw2;\nuniform vec2 uPaw3;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vLocalPos = position;
           vShellUv = uv;`)
@@ -187,12 +202,19 @@ export function createFur({ eyeCenters}) {
             // 到 0.135 平滑恢复，避免绒毛糊住、挡住眼睛显得诡异
             float eyeDist = min( distance( vLocalPos, uEyeA ), distance( vLocalPos, uEyeB ) );
             float eyeMask = smoothstep( 0.075, 0.135, eyeDist );
+            // 脚底板梅花肉垫无毛区：只压平四只脚底板正中肉垫区的壳层毛发，保留脚掌外圈一圈蓬松白毛包边
+            float pawD = min(
+              min( length( vLocalPos.xz - uPaw0 ), length( vLocalPos.xz - uPaw1 ) ),
+              min( length( vLocalPos.xz - uPaw2 ), length( vLocalPos.xz - uPaw3 ) )
+            );
+            float soleZone = 1.0 - smoothstep( -0.858, -0.836, vLocalPos.y );
+            float pawMask = mix( 1.0, smoothstep( 0.048, 0.072, pawD ), soleZone );
             // 嘴唇内缘无长毛掩码：上唇底面法线朝下，若不压短毛长，张嘴时壳层毛束会挂进嘴缝里挡住舌头
             float lipBox = ( 1.0 - smoothstep( 0.070, 0.105, abs( vLocalPos.x ) ) )
                          * smoothstep( 0.71, 0.75, vLocalPos.z )
                          * ( 1.0 - smoothstep( 0.875, 0.905, vLocalPos.z ) )
                          * ( 1.0 - smoothstep( 0.012, 0.036, abs( vLocalPos.y - 0.390 ) ) );
-            furMask *= eyeMask * ( 1.0 - 0.85 * lipBox );
+            furMask *= eyeMask * pawMask * ( 1.0 - 0.85 * lipBox );
             // 工具作用点附近：毛发被压伏（press）并顺受力方向倒伏（pushT），
             // 吹风时同处的飘动也更强（flutter 乘 hitFall 加成）
             float hitFall = exp( -pow( distance( vLocalPos, uHitLocal ) / 0.34, 2.0 ) );
@@ -205,7 +227,7 @@ export function createFur({ eyeCenters}) {
       shader.uniforms.uEyeA = sharedUniforms.uEyeA;
       shader.uniforms.uEyeB = sharedUniforms.uEyeB;
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vShellUv;\nuniform float uShellT;\nuniform float uWet;\nuniform highp sampler2D uFurMap;\nuniform highp sampler2D uNoiseMap;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;\nuniform vec3 uEyeA;\nuniform vec3 uEyeB;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vShellUv;\nuniform float uShellT;\nuniform float uWet;\nuniform highp sampler2D uFurMap;\nuniform highp sampler2D uNoiseMap;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;\nuniform vec3 uEyeA;\nuniform vec3 uEyeB;\nuniform vec2 uPaw0;\nuniform vec2 uPaw1;\nuniform vec2 uPaw2;\nuniform vec2 uPaw3;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           {
             // 边缘绒光（fresnel rim）：轮廓处毛尖透光，湿透时仍留柔和亮边避免剪影发黑
@@ -220,6 +242,14 @@ export function createFur({ eyeCenters}) {
             // 眼周无毛区：壳层片元直接丢弃，和顶点 furMask 归零双保险，眼睛周围干干净净
             float eyeDistF = min( distance( vLocalPos, uEyeA ), distance( vLocalPos, uEyeB ) );
             if ( eyeDistF < 0.088 ) discard;
+            // 脚底板梅花肉垫核心区清毛：躺下露出脚底板时粉色嫩肉干干净净、不被毛发盖住
+            if ( vLocalPos.y < -0.858 ) {
+              float pawDF = min(
+                min( length( vLocalPos.xz - uPaw0 ), length( vLocalPos.xz - uPaw1 ) ),
+                min( length( vLocalPos.xz - uPaw2 ), length( vLocalPos.xz - uPaw3 ) )
+              );
+              if ( pawDF < 0.056 ) discard;
+            }
             // 脸上也长毛（长度在顶点阶段已按 furMask 压短），不再整片 discard
             // 毛色取自模型 diffuse 贴图（mint 的毛色在贴图里，不在顶点色里）
             vec3 furCol = texture2D( uFurMap, vShellUv ).rgb;

@@ -34,6 +34,183 @@ export const EYES = [
 export const EYE_R = 0.068;      // 眼球半径
 export const EYE_SINK = 0.046;   // 球心沿法线向内沉入量
 
+/* ================= 四只脚掌底面梅花粉色肉垫配置（绑定姿态实测坐标） =================
+   离线实测 beagle.glb 四只脚掌底面均 100% 刚性绑定在 FrontPaw{L,R} / RearPaw{L,R} 骨骼上，
+   且脚底平坦面集中在距中心约 ±0.055 范围、y ≈ -0.874（最低顶点 -0.8773）。
+   每只脚掌构建 1 颗三叶心形主掌心垫 + 4 颗扇形圆润小脚趾肉垫，先按绑定姿态定位，
+   再 attach 到对应 Paw 骨骼上，躺下露脚底板时饱满立体；并由 fur.js 在脚底核心区清毛防遮挡。 */
+export const PAWS = [
+  { name: 'FrontPawL', bone: 'FrontPawL', center: [ 0.240, -0.874,  0.352], scale: 1.00 },
+  { name: 'FrontPawR', bone: 'FrontPawR', center: [-0.242, -0.874,  0.348], scale: 0.99 },
+  { name: 'RearPawL',  bone: 'RearPawL',  center: [ 0.233, -0.874, -0.786], scale: 0.95 },
+  { name: 'RearPawR',  bone: 'RearPawR',  center: [-0.231, -0.874, -0.787], scale: 0.95 },
+];
+
+// 生成粉色梅花肉垫的程序化渐变色彩贴图与柔和微颗粒凹凸贴图（四只脚掌共享）
+function makePawPadMaterials() {
+  const S = 256;
+  // 1. 娇嫩肉粉色径向渐变 + 极轻微有机血色纹理（中心嫩粉 -> 边缘暖玫瑰粉过渡，自然融入脚底）
+  const cCol = document.createElement('canvas');
+  cCol.width = cCol.height = S;
+  const ctx = cCol.getContext('2d');
+  const grad = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.04, S * 0.5, S * 0.5, S * 0.5);
+  grad.addColorStop(0.00, '#ffc4cf');
+  grad.addColorStop(0.45, '#f9a3b3');
+  grad.addColorStop(0.78, '#e87e93');
+  grad.addColorStop(1.00, '#c25e73');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, S, S);
+  // 叠一层极细腻的肉垫肤质柔点
+  for (let i = 0; i < 650; i++) {
+    const px = Math.random() * S;
+    const py = Math.random() * S;
+    const r = 1.0 + Math.random() * 2.4;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,232,238,0.12)' : 'rgba(186,84,106,0.10)';
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const colorTex = new THREE.CanvasTexture(cCol);
+  colorTex.colorSpace = THREE.SRGBColorSpace;
+
+  // 2. 真犬脚垫细密微颗粒凹凸贴图（柔润 Q 弹而非塑料光球）
+  const cBump = document.createElement('canvas');
+  cBump.width = cBump.height = S;
+  const bCtx = cBump.getContext('2d');
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 1600; i++) {
+    const px = Math.random() * S;
+    const py = Math.random() * S;
+    const r = 1.1 + Math.random() * 2.1;
+    const lum = 108 + ((Math.random() * 56) | 0);
+    bCtx.fillStyle = `rgb(${lum},${lum},${lum})`;
+    bCtx.beginPath();
+    bCtx.arc(px, py, r, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+  const bumpTex = new THREE.CanvasTexture(cBump);
+
+  // 主掌心垫与趾垫共享柔和肉感物理材质
+  const padMat = new THREE.MeshPhysicalMaterial({
+    map: colorTex,
+    bumpMap: bumpTex,
+    bumpScale: 0.0022,
+    roughness: 0.46,
+    metalness: 0,
+    clearcoat: 0.24,
+    clearcoatRoughness: 0.42,
+    sheen: 0.38,
+    sheenRoughness: 0.65,
+    sheenColor: new THREE.Color(0xffd8e1),
+  });
+
+  // 脚底嫩肉之间的浅粉肉膜过渡薄底衬（弱化脚底纯白底色与肉垫间的生硬边界）
+  const underMat = new THREE.MeshStandardMaterial({
+    color: 0xf4cdd5,
+    roughness: 0.88,
+    metalness: 0,
+  });
+
+  return { padMat, underMat };
+}
+
+// 构造饱满枕头状肉垫曲面：按轮廓函数 contour(theta) 绕中心展开，
+// 边缘向上埋入脚掌皮内 +0.0032（防露缝），中心向下（-Y）柔和鼓出 depth
+function makePlumpPadGeometry(rx, rz, depth, shapeFn, rings = 12, segs = 32) {
+  const pos = [];
+  const uvs = [];
+  const idx = [];
+  const bury = 0.0032; // 边缘轻微嵌入脚底毛皮里，边缘过渡自然无空隙
+
+  // 顶点 0：穹顶中心（最饱满处，朝 -Y）
+  pos.push(0, -depth, 0);
+  uvs.push(0.5, 0.5);
+
+  for (let r = 1; r <= rings; r++) {
+    const rho = r / rings; // 0(中心) -> 1(外缘)
+    // 枕头状平滑穹顶：中心丰满圆润、边缘干脆收弧进入脚底
+    const dome = Math.pow(Math.max(0, 1 - rho * rho), 0.54);
+    const y = bury - (bury + depth) * dome;
+    for (let s = 0; s <= segs; s++) {
+      const th = (s / segs) * Math.PI * 2;
+      const scaleR = shapeFn ? shapeFn(th) : 1.0;
+      const x = Math.cos(th) * rx * rho * scaleR;
+      const z = Math.sin(th) * rz * rho * scaleR;
+      pos.push(x, y, z);
+      uvs.push(0.5 + Math.cos(th) * 0.48 * rho, 0.5 + Math.sin(th) * 0.48 * rho);
+    }
+  }
+
+  const stride = segs + 1;
+  // 中心扇面（法线朝 -Y：从下往上看为逆时针，即在 XZ 平面中按 (0, next, curr) 绕序）
+  for (let s = 0; s < segs; s++) {
+    idx.push(0, 1 + s, 1 + s + 1);
+  }
+  for (let r = 1; r < rings; r++) {
+    const row0 = 1 + (r - 1) * stride;
+    const row1 = 1 + r * stride;
+    for (let s = 0; s < segs; s++) {
+      const a = row0 + s, b = a + 1, c = row1 + s, d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// 构造单只脚掌的五瓣梅花粉色肉垫（1 颗三叶心形主掌垫 + 4 颗扇形圆润趾垫）
+function makePawPadGroup(paw, mats) {
+  const s = paw.scale;
+  const group = new THREE.Group();
+  group.name = 'PawPads_' + paw.name;
+  group.position.set(paw.center[0], paw.center[1], paw.center[2]);
+
+  // 1. 三叶心形主掌心垫（前顶圆润、后方左右两叶丰满外展、后底缘正中微凹）
+  const mainPadShape = (th) => {
+    const sinT = Math.sin(th); // +1 朝脚趾(+Z), -1 朝脚跟(-Z)
+    const cosT = Math.cos(th);
+    // 后方左右双叶外鼓 + 后正中浅心形凹槽 + 前顶圆弧微收
+    const backLobes = Math.max(0, -sinT) * 0.24 * Math.pow(Math.abs(cosT), 1.3);
+    const backNotch = Math.pow(Math.max(0, -sinT), 3.0) * (1 - Math.min(1, cosT * cosT * 3.8)) * 0.26;
+    const frontTip = Math.pow(Math.max(0, sinT), 2.2) * 0.08;
+    return 0.94 + backLobes - backNotch + frontTip;
+  };
+  const mainPadGeo = makePlumpPadGeometry(0.032 * s, 0.0245 * s, 0.0066, mainPadShape, 14, 36);
+  const mainPad = new THREE.Mesh(mainPadGeo, mats.padMat);
+  mainPad.position.set(0, 0, -0.0155 * s);
+  group.add(mainPad);
+
+  // 2. 四颗梅花扇形小脚趾肉垫（内侧两颗靠前饱满，外侧两颗略后外展，构成经典狗爪梅花瓣）
+  const toeSpecs = [
+    { x: -0.0152, z:  0.0335, rx: 0.0124, rz: 0.0168, rotY:  0.16 }, // 中内趾 L
+    { x:  0.0152, z:  0.0335, rx: 0.0124, rz: 0.0168, rotY: -0.16 }, // 中内趾 R
+    { x: -0.0365, z:  0.0140, rx: 0.0114, rz: 0.0152, rotY:  0.42 }, // 外侧趾 L
+    { x:  0.0365, z:  0.0140, rx: 0.0114, rz: 0.0152, rotY: -0.42 }, // 外侧趾 R
+  ];
+  const toeShape = (th) => 1.0 + 0.05 * Math.sin(th); // 前端略圆润微宽，像小豆豆
+  for (const toe of toeSpecs) {
+    const geo = makePlumpPadGeometry(toe.rx * s, toe.rz * s, 0.0060, toeShape, 10, 24);
+    const mesh = new THREE.Mesh(geo, mats.padMat);
+    mesh.position.set(toe.x * s, 0, toe.z * s);
+    mesh.rotation.y = toe.rotY;
+    group.add(mesh);
+  }
+
+  // 3. 脚心极薄柔和淡粉皮底托（填补主垫与趾垫缝隙处的粉白过渡，不凸出表面）
+  const underGeo = makePlumpPadGeometry(0.044 * s, 0.042 * s, 0.0012, null, 8, 24);
+  const underMesh = new THREE.Mesh(underGeo, mats.underMat);
+  underMesh.position.set(0, 0.0005, 0.004 * s);
+  group.add(underMesh);
+
+  return group;
+}
+
 // 把贴图上画的旧眼睛重绘成周围毛色：填充色取每只眼 UV 圆环（0.02–0.03）的中值毛色，边缘羽化
 function repaintPaintedEyes(furMat) {
   const src = furMat.map;
@@ -175,7 +352,15 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
 
   function setupAnimations(gltf) {
     mixer = new THREE.AnimationMixer(gltf.scene);
+    // 重定位过枢轴的耳朵与尾巴骨骼只保留旋转与缩放轨道，过滤掉原始 .position 轨道，
+    // 避免动画 clip 把尾根/耳根枢轴拉回模型旧位置
+    const stripPosBones = new Set(['Tail1', 'Tail2', 'Tail3', 'EarL', 'EarTipL', 'EarR', 'EarTipR']);
     for (const clip of gltf.animations) {
+      clip.tracks = clip.tracks.filter((tr) => {
+        if (!tr.name.endsWith('.position')) return true;
+        const bName = tr.name.slice(0, tr.name.length - '.position'.length);
+        return !stripPosBones.has(bName);
+      });
       const action = mixer.clipAction(clip);
       const loop = clip.name === 'Idle' || clip.name === 'Walk';
       action.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
@@ -220,7 +405,130 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
      离线复算：修复后 Neck 转 0.275 + Head 转 0.225（合计 0.5 rad）时，
      后脑 / 脸颊 / 头顶顶点 100% 跟动，颈部皮肤跟着轻微牵扯，
      前腿和身体位移为 0。 */
-  const skinRemapInfo = { weldedGroups: 0, zoneVerts: 0, backHeadNeckW: 0, lowerJawVerts: 0, lipSeamEdges: 0 };
+  const skinRemapInfo = { weldedGroups: 0, zoneVerts: 0, backHeadNeckW: 0, lowerJawVerts: 0, lipSeamEdges: 0, earLVerts: 0, earRVerts: 0, tailVerts: 0 };
+
+  // 将耳朵与尾巴骨骼的枢轴重定位到真实的解剖折线（必须在缓存 restPose 和播动画之前调用）：
+  // 1) 原 GLB 的 Tail1 放在 y=0.50（尾巴半腰），向下弯时像从中间折断；
+  //    现把 Tail1 移到真正尾根 (0, 0.29, -0.84)，Tail2/Tail3 沿尾巴全长均匀三等分，
+  //    重算 skeleton.boneInverses 后绑定姿态顶点位移恒为 0，且尾巴可从根部平滑垂落。
+  // 2) 原 GLB 的 EarL/EarR 放在 (±0.10, 0.62, 0.60) 偏脑门内侧；
+  //    现移到真正的大蒲扇耳根折线 (±0.175, 0.635, 0.515) 与耳中段 (±0.265, 0.425, 0.515)，
+  //    水流冲刷或吹风机吹拂时整片大耳朵绕真实耳根自然向外掀开翻飞。
+  function rebindEarAndTailSkeleton(gltfScene, mesh) {
+    const skel = mesh.skeleton;
+    if (!skel) return;
+    gltfScene.updateMatrixWorld(true);
+    const byName = new Map(skel.bones.map((b) => [b.name, b]));
+    const moveWorldPos = (name, x, y, z) => {
+      const bone = byName.get(name);
+      if (!bone || !bone.parent) return;
+      // 保存所有直接子骨骼当前的世界坐标，避免移动父骨时把子骨顺带拖偏
+      const childWorld = bone.children.map((ch) => ({
+        ch,
+        wp: ch.getWorldPosition(new THREE.Vector3()),
+      }));
+      const targetLocal = bone.parent.worldToLocal(new THREE.Vector3(x, y, z));
+      bone.position.copy(targetLocal);
+      gltfScene.updateMatrixWorld(true);
+      for (const item of childWorld) {
+        item.ch.position.copy(bone.worldToLocal(item.wp));
+      }
+      gltfScene.updateMatrixWorld(true);
+    };
+    // 尾巴三节沿全长 [0.29 .. 0.90] 均匀重排（根 -> 中 -> 尖）
+    moveWorldPos('Tail1', 0, 0.29, -0.84);
+    moveWorldPos('Tail2', 0, 0.45, -0.88);
+    moveWorldPos('Tail3', 0, 0.66, -0.86);
+    // 左右蒲扇大耳重定位到真实耳根折线与耳中段
+    moveWorldPos('EarL',     0.175, 0.635, 0.515);
+    moveWorldPos('EarTipL',  0.265, 0.425, 0.515);
+    moveWorldPos('EarR',    -0.175, 0.635, 0.515);
+    moveWorldPos('EarTipR', -0.265, 0.425, 0.515);
+
+    // 重算骨骼逆绑定矩阵（需把 mesh.bindMatrix 考虑在内，Three.js 默认 calculateInverses 按当前世界矩阵计算）
+    gltfScene.updateMatrixWorld(true);
+    const meshInv = mesh.matrixWorld.clone().invert();
+    for (let i = 0; i < skel.bones.length; i++) {
+      const b = skel.bones[i];
+      if (!skel.boneInverses[i]) skel.boneInverses[i] = new THREE.Matrix4();
+      skel.boneInverses[i].copy(b.matrixWorld).premultiply(meshInv).invert();
+    }
+    mesh.bind(skel, mesh.matrixWorld.clone());
+  }
+
+  // 基于三维焊合拓扑 BFS 精准识别左/右两片悬垂大蒲扇耳朵（完整包含原模型错刷给 Neck 的后半片，
+  // 同时严格停在耳根折线与眼窝之外，保证大耳朵自由翻飞时眼睛/脸颊/脖子 0 扯皮）
+  function classifyEarFlapVertices(geo) {
+    const posA = geo.getAttribute('position');
+    const indexA = geo.getIndex();
+    const count = posA.count;
+    const earSide = new Int8Array(count); // 0=非耳片, 1=左耳(+X), -1=右耳(-X)
+    if (!posA || !indexA) return earSide;
+
+    const posMap = new Map();
+    const rep = new Int32Array(count);
+    for (let i = 0; i < count; i++) {
+      const k = Math.round(posA.getX(i) * 10000) + ',' + Math.round(posA.getY(i) * 10000) + ',' + Math.round(posA.getZ(i) * 10000);
+      let r = posMap.get(k);
+      if (r === undefined) { r = i; posMap.set(k, r); }
+      rep[i] = r;
+    }
+
+    const adj = new Map();
+    const addEdge = (u, v) => {
+      if (u === v) return;
+      const ux = Math.abs(posA.getX(u)), vx = Math.abs(posA.getX(v));
+      const uy = posA.getY(u), vy = posA.getY(v);
+      const uz = posA.getZ(u), vz = posA.getZ(v);
+      if (ux <= 0.13 || vx <= 0.13 || uy <= 0.18 || vy <= 0.18 || uz <= 0.34 || vz <= 0.34 || uz >= 0.70 || vz >= 0.70) return;
+      let lu = adj.get(u); if (!lu) { lu = []; adj.set(u, lu); }
+      let lv = adj.get(v); if (!lv) { lv = []; adj.set(v, lv); }
+      lu.push(v); lv.push(u);
+    };
+    const arr = indexA.array;
+    for (let t = 0; t < arr.length; t += 3) {
+      const a = rep[arr[t]], b = rep[arr[t + 1]], c = rep[arr[t + 2]];
+      addEdge(a, b); addEdge(b, c); addEdge(c, a);
+    }
+
+    for (const sgn of [1, -1]) {
+      const vis = new Set();
+      const queue = [];
+      for (let i = 0; i < count; i++) {
+        if (rep[i] !== i) continue;
+        const ax = posA.getX(i) * sgn;
+        const py = posA.getY(i), pz = posA.getZ(i);
+        if (ax > 0.255 && py > 0.22 && py < 0.56 && pz > 0.40 && pz < 0.62) {
+          vis.add(i);
+          queue.push(i);
+        }
+      }
+      let head = 0;
+      while (head < queue.length) {
+        const u = queue[head++];
+        const nbs = adj.get(u);
+        if (!nbs) continue;
+        for (let k = 0; k < nbs.length; k++) {
+          const v = nbs[k];
+          if (vis.has(v)) continue;
+          const px = posA.getX(v), py = posA.getY(v), pz = posA.getZ(v);
+          const ax = px * sgn;
+          const minAx = py > 0.58 ? 0.165 : (pz > 0.57 ? 0.175 : 0.210);
+          if (ax <= minAx || py <= 0.21 || py >= 0.685 || pz <= 0.37 || pz >= 0.655) continue;
+          // 眼窝绝对禁区：距离两只眼球中心 < 0.135 的顶点永不划入耳片
+          const dEyeL = Math.hypot(px - EYES[0].center[0], py - EYES[0].center[1], pz - EYES[0].center[2]);
+          const dEyeR = Math.hypot(px - EYES[1].center[0], py - EYES[1].center[1], pz - EYES[1].center[2]);
+          if (Math.min(dEyeL, dEyeR) < 0.135) continue;
+          vis.add(v);
+          queue.push(v);
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        if (vis.has(rep[i])) earSide[i] = sgn;
+      }
+    }
+    return earSide;
+  }
   // 按 UV 连通壳识别下颌（Lower Mandible）顶点：
   // 模型原始网格由 148 片 UV 壳拼成，上唇底面（Shell 11742 等，法线朝下 ny<-0.65）
   // 与下巴/下唇（Shell 12036/11221/10939/10130 等，嘴筒区最高到 y≈0.406）
@@ -280,14 +588,23 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
     return isLower;
   }
 
-  function remapHeadSkinWeights(geo, skeleton, isLowerJaw) {
+  function remapHeadSkinWeights(geo, skeleton, isLowerJaw, earSide) {
     const boneNames = skeleton.bones.map((b) => b.name);
     const NB = boneNames.length;
     const iHead = boneNames.indexOf('Head');
     const iNeck = boneNames.indexOf('Neck');
     const iJaw = boneNames.indexOf('Jaw');
+    const iHips = boneNames.indexOf('Hips');
+    const iEarL = boneNames.indexOf('EarL');
+    const iEarTipL = boneNames.indexOf('EarTipL');
+    const iEarR = boneNames.indexOf('EarR');
+    const iEarTipR = boneNames.indexOf('EarTipR');
+    const iTail1 = boneNames.indexOf('Tail1');
+    const iTail2 = boneNames.indexOf('Tail2');
+    const iTail3 = boneNames.indexOf('Tail3');
     if (iHead < 0 || iNeck < 0) return;
-    const keepEars = new Set(['Ear.L', 'Ear.R', 'EarTip.L', 'EarTip.R'].map((n) => boneNames.indexOf(n)));
+    // GLTFLoader 已剥离节点名里的 '.'，这里使用去点号骨名，防止耳朵权重被误清
+    const keepEars = new Set([iEarL, iEarR, iEarTipL, iEarTipR].filter((idx) => idx >= 0));
     const posA = geo.getAttribute('position');
     const idxA = geo.getAttribute('skinIndex');
     const wA = geo.getAttribute('skinWeight');
@@ -323,18 +640,19 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
       for (const i of g) for (let b = 0; b < NB; b++) avg[b] += W[i * NB + b] / g.length;
       for (const i of g) for (let b = 0; b < NB; b++) W[i * NB + b] = avg[b];
     }
-    // 第二步：头颈区权重向 Neck→Head 链平滑重分配 + 上下唇 Jaw 权重彻底分离提纯
+    // 第二步：头颈区权重向 Neck→Head 链平滑重分配 + 上下唇 Jaw 分离 + 大蒲扇耳片重绑 + 尾根平滑重绑
     let backSum = 0, backN = 0;
     for (let i = 0; i < count; i++) {
       const px = posA.getX(i), py = posA.getY(i), pz = posA.getZ(i);
       const isLow = isLowerJaw && isLowerJaw[i] === 1;
+      const eSide = earSide ? earSide[i] : 0;
       if (isLow && pz > 0.68) skinRemapInfo.lowerJawVerts++;
       const f = smoothstep(0.14, 0.52, pz) * smoothstep(0.02, 0.28, py);
       if (f > 0.001) {
         skinRemapInfo.zoneVerts++;
         let pool = 0;
         for (let b = 0; b < NB; b++) {
-          if (keepEars.has(b)) continue;
+          if (eSide !== 0 && keepEars.has(b)) continue;
           // 下颌壳暂保留原 Jaw 权重（下面专门按嘴角到下巴平滑提纯），上唇/脸颊的 Jaw 混入量一律收回池子归 Head
           if (b === iJaw && isLow) continue;
           pool += W[i * NB + b];
@@ -342,10 +660,60 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
         if (pool > 1e-6) {
           const headShare = smoothstep(0.30, 0.56, pz);
           for (let b = 0; b < NB; b++) {
-            if (keepEars.has(b) || (b === iJaw && isLow)) continue;
+            if ((eSide !== 0 && keepEars.has(b)) || (b === iJaw && isLow)) continue;
             const target = (b === iHead ? headShare : b === iNeck ? 1 - headShare : 0) * pool;
             W[i * NB + b] += (target - W[i * NB + b]) * f;
           }
+        }
+      }
+      // 2a) 大蒲扇耳朵精准重绑（完整涵盖前后耳瓣，耳根折线平滑过渡到 Head，下半片过渡到软耳尖 EarTip）
+      if (eSide !== 0 && iEarL >= 0 && iEarR >= 0) {
+        const bBase = eSide > 0 ? iEarL : iEarR;
+        const bTip = eSide > 0 ? iEarTipL : iEarTipR;
+        if (eSide > 0) skinRemapInfo.earLVerts++; else skinRemapInfo.earRVerts++;
+        // 从耳根顶部 (y≈0.675) 往下到 y≈0.555 平滑由 Head 过渡到 100% 耳骨；并按距眼窝距离做安全过渡
+        const dEyeL = Math.hypot(px - EYES[0].center[0], py - EYES[0].center[1], pz - EYES[0].center[2]);
+        const dEyeR = Math.hypot(px - EYES[1].center[0], py - EYES[1].center[1], pz - EYES[1].center[2]);
+        const eyeSafe = smoothstep(0.135, 0.175, Math.min(dEyeL, dEyeR));
+        const rootBlend = (1 - smoothstep(0.555, 0.675, py)) * smoothstep(0.168, 0.215, Math.abs(px)) * eyeSafe;
+        const tipFrac = (bTip >= 0) ? (1 - smoothstep(0.32, 0.50, py)) : 0;
+        for (let b = 0; b < NB; b++) W[i * NB + b] = 0;
+        W[i * NB + iHead] = 1 - rootBlend;
+        W[i * NB + bBase] = rootBlend * (1 - tipFrac);
+        if (bTip >= 0) W[i * NB + bTip] = rootBlend * tipFrac;
+      } else if (keepEars.size > 0) {
+        // 非耳片顶点（例如眼眶/脸颊边缘）若原模型误刷了耳骨权重，全部回收给 Head 防扯眼皮
+        let leak = 0;
+        for (const eb of keepEars) { leak += W[i * NB + eb]; W[i * NB + eb] = 0; }
+        if (leak > 0) W[i * NB + iHead] += leak;
+      }
+      // 2b) 尾巴从真正尾根 (y≈0.29) 开始平滑三段重绑，彻底消除“半截竖立、中间折断”
+      if (iHips >= 0 && iTail1 >= 0 && iTail2 >= 0 && iTail3 >= 0 && pz < -0.73 && Math.abs(px) < 0.125 && py > 0.22) {
+        const wTail = smoothstep(0.23, 0.35, py) * smoothstep(-0.73, -0.78, pz);
+        if (wTail > 0.001) {
+          skinRemapInfo.tailVerts++;
+          const f2 = smoothstep(0.38, 0.52, py);
+          const f3 = smoothstep(0.59, 0.74, py);
+          const wT1 = wTail * (1 - f2);
+          const wT2 = wTail * f2 * (1 - f3);
+          const wT3 = wTail * f2 * f3;
+          // 保留非尾骨原有权重按 (1 - wTail) 衰减，尾根处自然归顺 Hips，绝不撕裂臀部
+          let nonTail = 0;
+          for (let b = 0; b < NB; b++) {
+            if (b === iTail1 || b === iTail2 || b === iTail3) W[i * NB + b] = 0;
+            else nonTail += W[i * NB + b];
+          }
+          if (nonTail > 1e-5) {
+            const scale = (1 - wTail) / nonTail;
+            for (let b = 0; b < NB; b++) {
+              if (b !== iTail1 && b !== iTail2 && b !== iTail3) W[i * NB + b] *= scale;
+            }
+          } else {
+            W[i * NB + iHips] = 1 - wTail;
+          }
+          W[i * NB + iTail1] += wT1;
+          W[i * NB + iTail2] += wT2;
+          W[i * NB + iTail3] += wT3;
         }
       }
       // 嘴筒前段上下颌精准分权：
@@ -593,11 +961,13 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
     gltf.scene.traverse((o) => { if (o.isMesh && !dogMesh) dogMesh = o; });
     if (!dogMesh) throw new Error('模型里没找到网格');
     if (!dogMesh.isSkinnedMesh || !dogMesh.skeleton) throw new Error('模型没有骨骼');
-    // 蒙皮权重修复（焊合重合顶点 + 头颈区权重重分配到 Neck→Head 链 + 上下唇分离提纯）：
-    // 必须在壳层毛发创建之前做——壳层与底毛共用同一 geometry，一处生效
+    // 蒙皮与骨架修复（耳根/尾根枢轴重定位 + 焊合重合顶点 + 头颈区/上下唇/大蒲扇耳片/尾根平滑重绑）：
+    // 必须在壳层毛发创建与缓存 restPose 之前做——壳层与底毛共用同一 geometry，一处生效
+    rebindEarAndTailSkeleton(gltf.scene, dogMesh);
     const isLowerJaw = classifyLowerJawVertices(dogMesh.geometry);
-    remapHeadSkinWeights(dogMesh.geometry, dogMesh.skeleton, isLowerJaw);
-    // 缓存骨骼初始 Rest Pose 与骨名索引：此刻还没播任何动画、骨骼在绑定姿态。
+    const earSide = classifyEarFlapVertices(dogMesh.geometry);
+    remapHeadSkinWeights(dogMesh.geometry, dogMesh.skeleton, isLowerJaw, earSide);
+    // 缓存骨骼初始 Rest Pose 与骨名索引：此刻还没播任何动画、骨骼处于修复后的绑定姿态。
     restPose.clear();
     bones.clear();
     for (const bone of dogMesh.skeleton.bones) {
@@ -628,7 +998,7 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
     if (!neckBone) throw new Error('模型里没找到 Neck 骨骼');
     jawBone = gltf.scene.getObjectByName('Jaw');
 
-    // ---- 真眼球 + 3D 口腔/舌头/小犬齿：必须在播任何动画之前、骨骼处于绑定姿态时 attach ----
+    // ---- 真眼球 + 3D 口腔/舌头/小犬齿 + 四只脚底梅花粉色肉垫：必须在播任何动画之前、骨骼处于绑定姿态时 attach ----
     for (const eye of EYES) {
       const g = makeEyeball(eye);
       gltf.scene.add(g);
@@ -637,9 +1007,19 @@ export function createModel({ sceneApi, fur, dirt, wetness, modelUrl}) {
       gltf.scene.add(cg);
       closedEyeGroups.push(cg);
     }
+    const pawPadMats = makePawPadMaterials();
+    const pawPadEntries = [];
+    for (const paw of PAWS) {
+      const pg = makePawPadGroup(paw, pawPadMats);
+      gltf.scene.add(pg);
+      pawPadEntries.push({ group: pg, bone: bones.get(paw.bone) });
+    }
     sceneApi.scene.updateMatrixWorld(true);
     for (const g of eyeGroups) headBone.attach(g);
     for (const g of closedEyeGroups) headBone.attach(g);
+    for (const entry of pawPadEntries) {
+      if (entry.bone) entry.bone.attach(entry.group);
+    }
     buildOralInterior(furGeo, dogMesh.skeleton, dogMesh.bindMatrix, dogMesh.parent, gltf.scene, headBone, jawBone, isLowerJaw);
 
     // ---- 骨骼动画：默认 Idle ----

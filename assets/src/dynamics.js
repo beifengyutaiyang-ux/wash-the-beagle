@@ -13,10 +13,10 @@
 import * as THREE from 'three';
 import { smoothstep } from './grid.js';
 
-// 耳朵中心在绑定姿态本地空间中的参考坐标（用于按局部命中点自动区分左/右耳受风受力）
+// 耳朵中心在绑定姿态本地空间中的参考坐标（与重绑后的大蒲扇耳瓣几何中心对齐，自动区分左/右耳受风受力）
 const EAR_CENTERS = {
-  L: new THREE.Vector3( 0.18, 0.42, 0.56),
-  R: new THREE.Vector3(-0.18, 0.42, 0.56),
+  L: new THREE.Vector3( 0.26, 0.44, 0.51),
+  R: new THREE.Vector3(-0.26, 0.44, 0.51),
 };
 
 const EAR_BONES = {
@@ -97,15 +97,15 @@ export function createDynamics({ state, model }) {
     const isWind = mode === 'wash' && step === 3;
     const isWater = mode === 'wash' && step === 1;
     const isBrush = mode === 'pet' || (mode === 'wash' && step === 2);
-    // 吹风机气流范围比水柱略宽，吹到头侧就能把大耳朵扇起
-    const reach = isWind ? 0.48 : (isWater ? 0.38 : 0.34);
+    // 吹风机气流范围比水柱略宽，吹到头侧/颈侧就能把大蒲扇耳朵扇起飘动
+    const reach = isWind ? 0.54 : (isWater ? 0.44 : 0.38);
 
     for (const side of ['L', 'R']) {
       const center = EAR_CENTERS[side];
       const dist = _tmpV.copy(local).distanceTo(center);
       if (dist >= reach) continue;
 
-      const prox = smoothstep(reach, 0.08, dist);
+      const prox = smoothstep(reach, 0.10, dist);
       const e = ears[side];
       const sgn = EAR_BONES[side].sideSign;
       const px = pushDirLocal ? pushDirLocal.x : 0;
@@ -115,24 +115,24 @@ export function createDynamics({ state, model }) {
       e.lastHitAt = now;
 
       if (isWind) {
-        // 吹风机热风：像蒲扇遇风一样向外上方大幅掀开并高频柔软翻飞
-        const dirOut = THREE.MathUtils.clamp(px * sgn * 0.25 + py * 0.18, -0.10, 0.26);
-        e.targetLift = Math.max(e.targetLift, (0.52 + dirOut) * prox);
-        e.targetBack = THREE.MathUtils.clamp((0.24 - pz * 0.34) * prox, -0.25, 0.55);
-        e.flutterEnv = Math.max(e.flutterEnv, Math.min(1, 0.35 + prox * 0.85));
+        // 吹风机热风：像蒲扇遇风一样向外上方灵动掀开并高频柔软翻飞
+        const dirOut = THREE.MathUtils.clamp(px * sgn * 0.22 + py * 0.16, -0.06, 0.24);
+        e.targetLift = Math.max(e.targetLift, (0.58 + dirOut) * prox);
+        e.targetBack = THREE.MathUtils.clamp((0.26 - pz * 0.30) * prox, -0.22, 0.52);
+        e.flutterEnv = Math.max(e.flutterEnv, Math.min(1, 0.42 + prox * 0.85));
         e.flutterKind = 'wind';
       } else if (isWater) {
-        // 水流冲击：带有湿重惯性的冲压掀开 + 中频水柱拍打抖动，顺水力略向后压
-        const dirOut = THREE.MathUtils.clamp(px * sgn * 0.22 + Math.abs(py) * 0.10, -0.06, 0.24);
-        e.targetLift = Math.max(e.targetLift, (0.34 + dirOut) * prox);
-        e.targetBack = THREE.MathUtils.clamp((0.28 - pz * 0.42) * prox, -0.28, 0.52);
-        e.flutterEnv = Math.max(e.flutterEnv, Math.min(1, 0.25 + prox * 0.72));
+        // 水流冲击：带有湿重弹性的掀开 + 中频水柱拍打抖动，顺水力略向后压
+        const dirOut = THREE.MathUtils.clamp(px * sgn * 0.20 + Math.abs(py) * 0.10, -0.04, 0.22);
+        e.targetLift = Math.max(e.targetLift, (0.42 + dirOut) * prox);
+        e.targetBack = THREE.MathUtils.clamp((0.30 - pz * 0.36) * prox, -0.22, 0.50);
+        e.flutterEnv = Math.max(e.flutterEnv, Math.min(1, 0.32 + prox * 0.72));
         e.flutterKind = 'water';
       } else if (isBrush) {
-        // 毛巾擦拭 / 抚摸：轻柔顺手势拨动一下大耳朵再弹性回落
-        e.targetLift = Math.max(e.targetLift, (0.20 + Math.max(0, px * sgn) * 0.16) * prox);
-        e.targetBack = THREE.MathUtils.clamp((-pz * 0.28 + 0.08) * prox, -0.24, 0.32);
-        e.flutterEnv = Math.max(e.flutterEnv, prox * 0.22);
+        // 毛巾擦拭 / 抚摸：轻柔顺手势掀起蒲扇大耳朵再柔和弹性回落
+        e.targetLift = Math.max(e.targetLift, (0.28 + Math.max(0, px * sgn) * 0.18) * prox);
+        e.targetBack = THREE.MathUtils.clamp((-pz * 0.26 + 0.10) * prox, -0.20, 0.34);
+        e.flutterEnv = Math.max(e.flutterEnv, prox * 0.28);
         e.flutterKind = 'brush';
       }
     }
@@ -183,24 +183,26 @@ export function createDynamics({ state, model }) {
         }
       }
 
-      // 转头惯性微甩 + 公园午后柔和呼吸微摆（让大耳朵平时也活灵活现）
-      const ambientLift = (0.018 + 0.014 * Math.sin(now * 1.8 + (side === 'L' ? 0 : 0.7))) * (1 - poseBlend);
-      const headInertia = THREE.MathUtils.clamp(-yawVel * cfg.sideSign * 0.045, -0.10, 0.10) * (1 - poseBlend);
+      // 平时也带一点活灵活现的微松弛外展 + 呼吸慢扇 + 转头甩耳惯性 + 开心微微扇耳（摆脱死死贴在脑袋上的僵硬感）
+      const phaseOff = side === 'L' ? 0 : 0.85;
+      const ambientLift = (0.075 + 0.042 * Math.sin(now * 1.85 + phaseOff) + 0.018 * Math.sin(now * 3.1 + phaseOff * 2.0) + 0.055 * happyAmt) * (1 - poseBlend);
+      const ambientBack = (0.022 * Math.sin(now * 1.45 + phaseOff + 0.6)) * (1 - poseBlend);
+      const headInertia = THREE.MathUtils.clamp(-yawVel * cfg.sideSign * 0.085, -0.14, 0.22) * (1 - poseBlend);
 
       const isWind = e.flutterKind === 'wind';
       const isWater = e.flutterKind === 'water';
-      const stiff = isWind ? 36 : (isWater ? 26 : 30);
-      const damp = isWind ? 6.8 : (isWater ? 5.6 : 6.4);
+      const stiff = isWind ? 34 : (isWater ? 24 : 26);
+      const damp = isWind ? 6.2 : (isWater ? 5.2 : 5.6);
 
       [e.lift, e.velLift] = stepSpring(e.lift, e.velLift, e.targetLift + ambientLift + Math.max(0, headInertia), stiff, damp, safeDt);
-      [e.back, e.velBack] = stepSpring(e.back, e.velBack, e.targetBack + headInertia * 0.6, stiff * 0.9, damp, safeDt);
+      [e.back, e.velBack] = stepSpring(e.back, e.velBack, e.targetBack + ambientBack + headInertia * 0.65, stiff * 0.9, damp, safeDt);
 
       // 软耳尖用略软、略滞后的弹簧追随耳根，呈现像蒲扇一样柔和的波浪跟随
-      [e.tipLift, e.velTipLift] = stepSpring(e.tipLift, e.velTipLift, e.lift * 0.95, 22, 4.8, safeDt);
-      [e.tipBack, e.velTipBack] = stepSpring(e.tipBack, e.velTipBack, e.back * 1.05, 20, 4.8, safeDt);
+      [e.tipLift, e.velTipLift] = stepSpring(e.tipLift, e.velTipLift, e.lift * 0.92, 20, 4.4, safeDt);
+      [e.tipBack, e.velTipBack] = stepSpring(e.tipBack, e.velTipBack, e.back * 1.05, 18, 4.4, safeDt);
 
-      // 连续积分颤动相位（吹风高频 17.5Hz 飘飞，水柱中频 10.5Hz 湿重抖动）
-      const flutterFreq = isWind ? 108 : (isWater ? 64 : 32); // rad/s (~17Hz / ~10Hz / ~5Hz)
+      // 连续积分颤动相位（吹风高频 ~16Hz 飘飞，水柱中频 ~10Hz 湿重抖动）
+      const flutterFreq = isWind ? 102 : (isWater ? 62 : 30);
       e.flutterPhase += safeDt * flutterFreq;
 
       const f1 = Math.sin(e.flutterPhase);
@@ -208,13 +210,14 @@ export function createDynamics({ state, model }) {
       const fTip = Math.sin(e.flutterPhase - 0.85);
       const fTip2 = Math.sin(e.flutterPhase * 1.63 + 0.25);
 
-      const baseFlutAmp = isWind ? 0.11 : (isWater ? 0.068 : 0.02);
-      const tipFlutAmp = isWind ? 0.23 : (isWater ? 0.135 : 0.045);
+      const baseFlutAmp = isWind ? 0.13 : (isWater ? 0.08 : 0.025);
+      const tipFlutAmp = isWind ? 0.26 : (isWater ? 0.16 : 0.055);
 
-      const baseLift = THREE.MathUtils.clamp((e.lift + (f1 * 0.72 + f2 * 0.28) * baseFlutAmp * e.flutterEnv) * earLayerScale, -0.14, 0.88);
-      const baseBack = THREE.MathUtils.clamp((e.back + f2 * baseFlutAmp * 0.55 * e.flutterEnv) * earLayerScale, -0.35, 0.68);
-      const tipLift = THREE.MathUtils.clamp((e.tipLift * 0.45 + (fTip * 0.7 + fTip2 * 0.3) * tipFlutAmp * e.flutterEnv) * earLayerScale, -0.25, 0.78);
-      const tipBack = THREE.MathUtils.clamp((e.tipBack * 0.42 + fTip2 * tipFlutAmp * 0.5 * e.flutterEnv) * earLayerScale, -0.35, 0.62);
+      // 外掀 lift 下限约束在 -0.04，确保大蒲扇耳只向外优雅飘起而不穿进脸颊/脑袋里
+      const baseLift = THREE.MathUtils.clamp((e.lift + (f1 * 0.72 + f2 * 0.28) * baseFlutAmp * e.flutterEnv) * earLayerScale, -0.04, 0.76);
+      const baseBack = THREE.MathUtils.clamp((e.back + f2 * baseFlutAmp * 0.55 * e.flutterEnv) * earLayerScale, -0.28, 0.62);
+      const tipLift = THREE.MathUtils.clamp((e.tipLift * 0.52 + (fTip * 0.7 + fTip2 * 0.3) * tipFlutAmp * e.flutterEnv) * earLayerScale, -0.10, 0.68);
+      const tipBack = THREE.MathUtils.clamp((e.tipBack * 0.48 + fTip2 * tipFlutAmp * 0.5 * e.flutterEnv) * earLayerScale, -0.28, 0.56);
 
       if (Math.abs(baseLift) > 0.0005 || Math.abs(baseBack) > 0.0005) {
         snapshotBone(baseBone);
@@ -255,15 +258,18 @@ export function createDynamics({ state, model }) {
 
     if (tailWeight > 0.001) {
       const h = smoothstep(0, 1, happyAmt);
-      // 常规态：三节温和向下微垂（分散弯曲防尾根拉伸）；开心上扬态：高高竖起呈经典比格旗杆尾
-      const pitch1 = THREE.MathUtils.lerp(-1.62, -0.18, h);
-      const pitch2 = THREE.MathUtils.lerp(-0.34,  0.08, h);
-      const pitch3 = THREE.MathUtils.lerp(-0.22,  0.12, h);
+      // 配合重定位到真正尾根 (y=0.29) 的三段均匀尾骨：
+      // - 常规态：从臀部尾根平顺向后下方渐进垂落（Tail1 -85° 出尾根零夹皮 -> Tail2 -38° 顺垂 -> Tail3 -6° 自然延展），
+      //   整条尾巴从根部一气呵成自然垂下，彻底消除半腰折断感；
+      // - 开心上扬态：碰脸叫一声后流畅高举呈经典比格犬旗杆尾并欢快摇摆，数秒后柔顺垂回常规态。
+      const pitch1 = THREE.MathUtils.lerp(-1.64, -0.18, h);
+      const pitch2 = THREE.MathUtils.lerp(-0.74,  0.06, h);
+      const pitch3 = THREE.MathUtils.lerp(-0.08,  0.10, h);
 
       // 三节带相位滞后的柔顺波浪摆尾（越往尾尖幅度越大、滞后越柔和）
-      const amp1 = THREE.MathUtils.lerp(0.14, 0.25, h);
-      const amp2 = THREE.MathUtils.lerp(0.18, 0.31, h);
-      const amp3 = THREE.MathUtils.lerp(0.22, 0.36, h);
+      const amp1 = THREE.MathUtils.lerp(0.11, 0.22, h);
+      const amp2 = THREE.MathUtils.lerp(0.16, 0.28, h);
+      const amp3 = THREE.MathUtils.lerp(0.21, 0.34, h);
 
       const wag1 = Math.sin(wagPhase) * amp1;
       const wag2 = Math.sin(wagPhase - 0.55) * amp2;

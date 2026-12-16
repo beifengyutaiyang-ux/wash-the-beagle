@@ -21,7 +21,7 @@ import { createFur, FUR_LEN_DRY, FUR_LEN_WET } from './fur.js';
 import { createDirt } from './dirt.js';
 import { createWetness, WET_HALF, ZONE_WET_DONE, ZONE_NEED } from './wetness.js';
 import { createTools } from './tools.js';
-import { createModel, EYES, EYE_R, EYE_SINK } from './model.js';
+import { createModel, EYES, EYE_R, EYE_SINK, PAWS } from './model.js';
 import { createGaze } from './gaze.js';
 import { createActions } from './actions.js';
 import { createDynamics } from './dynamics.js';
@@ -67,7 +67,7 @@ const TOWEL_GATE_AVG = ZONE_WET_DONE[2];
 /* ================= 模块组装 ================= */
 const clock = new THREE.Clock();
 const sceneApi = createScene(document.getElementById('scene'));
-const fur = createFur({ eyeCenters: EYES.map((e) => e.center) });
+const fur = createFur({ eyeCenters: EYES.map((e) => e.center), pawCenters: PAWS.map((p) => p.center) });
 const dirt = createDirt();
 const wetness = createWetness();
 const tools = createTools(sceneApi.scene, sceneApi.PLATFORM_TOP);
