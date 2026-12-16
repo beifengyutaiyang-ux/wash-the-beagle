@@ -20,17 +20,33 @@ export const ZONE_NEED = 3; // 擦干 / 吹干至少要覆盖的面数
 
 export function createWetness() {
   let grid = null;
-  let furVertIndices = [];
+  let furVertCount = 0;
   let furPositions = null;
+  let vertZones = null; // Uint8Array(vcount): 0=front, 1=right, 2=back, 3=left（初始化时一次性算好，运行期零 atan2 / 零 GC）
+  const zoneCounts = new Int32Array(4);
   let surfaceIndices = null;
   let wet = 0; // 全身平均湿度 0 干爽 ~ 1 湿透
-  const zoneWetAvg = { front: 0, right: 0, back: 0, left: 0};
+  const zoneWetAvg = { front: 0, right: 0, back: 0, left: 0 };
+  const ZONE_NAMES = ['front', 'right', 'back', 'left'];
 
-  function init(bounds, vertIndices, positions, surfIndices = null) {
+  function init(bounds, vertCountOrIndices, positions, surfIndices = null) {
     grid = new VoxelGrid(bounds);
-    furVertIndices = vertIndices;
+    furVertCount = typeof vertCountOrIndices === 'number'
+      ? vertCountOrIndices
+      : (vertCountOrIndices ? vertCountOrIndices.length : 0);
     furPositions = positions;
     surfaceIndices = surfIndices;
+    vertZones = new Uint8Array(furVertCount);
+    zoneCounts.fill(0);
+    const tmp = { x: 0, z: 0 };
+    for (let i = 0; i < furVertCount; i++) {
+      tmp.x = positions[i * 3];
+      tmp.z = positions[i * 3 + 2];
+      const zk = zoneOf(tmp);
+      const zi = zk === 'front' ? 0 : zk === 'right' ? 1 : zk === 'back' ? 2 : 3;
+      vertZones[i] = zi;
+      zoneCounts[zi]++;
+    }
   }
 
   function sampleLocal(px, py, pz) {
@@ -65,21 +81,23 @@ export function createWetness() {
     if (touched) grid.dirty = true;
   }
 
-  // 重新统计全身平均湿度与四个面各自的平均湿度（和清洁度同一套采样点）
+  // 重新统计全身平均湿度与四个面各自的平均湿度（查预计算分区表，零临时对象与零 atan2）
+  const zoneSums = new Float64Array(4);
   function computeStats() {
-    if (!grid ||!furPositions) return;
+    if (!grid || !furPositions || !vertZones) return;
     let sum = 0;
-    const zs = { front: [0, 0], right: [0, 0], back: [0, 0], left: [0, 0] };
-    for (const i of furVertIndices) {
-      const px = furPositions[i * 3], py = furPositions[i * 3 + 1], pz = furPositions[i * 3 + 2];
-      const w = grid.sample(px, py, pz);
+    zoneSums.fill(0);
+    for (let i = 0; i < furVertCount; i++) {
+      const o = i * 3;
+      const w = grid.sample(furPositions[o], furPositions[o + 1], furPositions[o + 2]);
       sum += w;
-      const zk = zoneOf({ x: px, z: pz });
-      zs[zk][0] += w; zs[zk][1] += 1;
+      zoneSums[vertZones[i]] += w;
     }
-    const cnt = Math.max(furVertIndices.length, 1);
+    const cnt = Math.max(furVertCount, 1);
     wet = THREE.MathUtils.clamp(sum / cnt, 0, 1);
-    for (const k of Object.keys(zs)) zoneWetAvg[k] = zs[k][1] ? zs[k][0] / zs[k][1] : 0;
+    for (let z = 0; z < 4; z++) {
+      zoneWetAvg[ZONE_NAMES[z]] = zoneCounts[z] ? zoneSums[z] / zoneCounts[z] : 0;
+    }
   }
   function refresh() {
     if (!grid) return wet;

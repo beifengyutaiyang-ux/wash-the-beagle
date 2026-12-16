@@ -246,13 +246,15 @@ function unlockAndStart() {
   }
 }
 
-// 在首次用户交互时自动解锁 AudioContext 并轻柔淡入午后背景音乐
+export function prefetchAudioAssets() {
+  prefetchRealAudio();
+}
+
+// 在首次用户交互时自动解锁 AudioContext 并轻柔淡入午后背景音乐（音频 MP3 延后至模型就绪后再预拉，避免首屏抢占 GLB 带宽）
 let unlockBound = false;
 export function initAudio() {
   if (unlockBound) return;
   unlockBound = true;
-  // 页面初始化阶段即在后台预拉取真实比格犬 MP3，首次触摸时零延迟解码
-  prefetchRealAudio();
   const onGesture = () => {
     unlockAndStart();
     ensureDecodedSamples();
@@ -270,11 +272,21 @@ export function initAudio() {
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return;
     if (document.hidden) {
+      stopToolAudio();
       if (ctx.state === 'running') ctx.suspend().catch(() => {});
     } else if (!muted && unlocked) {
       ctx.resume().catch(() => {});
     }
   });
+
+  // 刷新或关闭页面前主动停止连续工具声并挂起 AudioContext，降低内置浏览器 audio-state 竞态风险
+  const suspendOnLeave = () => {
+    stopToolAudio();
+    if (bgmTimer) { clearInterval(bgmTimer); bgmTimer = null; bgmRunning = false; }
+    if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {});
+  };
+  window.addEventListener('pagehide', suspendOnLeave);
+  window.addEventListener('beforeunload', suspendOnLeave);
 }
 
 export function isMuted() { return muted; }

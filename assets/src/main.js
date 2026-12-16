@@ -27,7 +27,7 @@ import { createActions } from './actions.js';
 import { createDynamics } from './dynamics.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
-import { playBark, playHowl, playStepSwitch, initAudio, toggleMute, isMuted, updateToolAudio, stopToolAudio } from './audio.js';
+import { playBark, playHowl, playStepSwitch, initAudio, prefetchAudioAssets, toggleMute, isMuted, updateToolAudio, stopToolAudio } from './audio.js';
 import { GRID_RES, bindLocalFromHit, worldDirToLocal, isFaceLocal, isBellyLocal, zoneOf } from './grid.js';
 
 /* ================= 游戏状态 ================= */
@@ -638,6 +638,8 @@ model.load().then(() => {
   state.wet = wetness.wet;
   ui.hideLoading();
   ui.refreshUI();
+  // 首屏模型就绪后再静默预拉真实比格犬音频，避免与 1.68MB GLB 抢占首屏带宽
+  prefetchAudioAssets();
 }).catch((err) => {
   console.error(err);
   ui.showLoadingError('小比格没能接过来', '模型加载失败，请刷新页面再试。');

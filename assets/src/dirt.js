@@ -13,23 +13,25 @@
 // refresh() 上传纹理 + 重算清洁度，返回清洁度（main 节流调用）
 // grid / bounds / dirty 供 fur 绑定与 main 节流判断
 import * as THREE from 'three';
-import { VoxelGrid, boundsFromGeometry, buildSurfaceMask, HEAD_Z0, HEAD_Z1, fbm, vnoise, smoothstep, byteOf} from './grid.js';
+import { VoxelGrid, boundsFromGeometry, buildSurfaceMask, fbm, vnoise, smoothstep, byteOf } from './grid.js';
 
 export function createDirt() {
   let grid = null;
   let bounds = null;
-  let furVertIndices = []; // 毛发几何用到的顶点下标（清洁度统计采样点）
+  let furVertCount = 0;    // 毛发几何顶点数（连续 0..furVertCount-1 采样，免去额外下标数组）
   let furPositions = null; // 毛发几何 position 属性数组
   let initialDirtSum = 1;
   let cleanliness = 0;
   let surfaceIndices = null; // 只在贴着狗皮的体素里算噪声（加载提速，见 grid.buildSurfaceMask）
 
-  function init(geometry, vertIndices, positions) {
+  function init(geometry, vertCountOrIndices, positions) {
     bounds = boundsFromGeometry(geometry);
     grid = new VoxelGrid(bounds);
     const surf = buildSurfaceMask(geometry, bounds, grid.res);
     surfaceIndices = surf.indices;
-    furVertIndices = vertIndices;
+    furVertCount = typeof vertCountOrIndices === 'number'
+      ? vertCountOrIndices
+      : (vertCountOrIndices ? vertCountOrIndices.length : 0);
     furPositions = positions;
   }
 
@@ -83,8 +85,9 @@ export function createDirt() {
     }
     grid.flushTexture();
     let sum = 0;
-    for (const i of furVertIndices) {
-      sum += grid.sample(furPositions[i * 3], furPositions[i * 3 + 1], furPositions[i * 3 + 2]);
+    for (let i = 0; i < furVertCount; i++) {
+      const o = i * 3;
+      sum += grid.sample(furPositions[o], furPositions[o + 1], furPositions[o + 2]);
     }
     initialDirtSum = Math.max(sum, 0.001);
     cleanliness = 0;
@@ -95,8 +98,9 @@ export function createDirt() {
     if (!grid) return cleanliness;
     grid.flushTexture();
     let sum = 0;
-    for (const i of furVertIndices) {
-      sum += grid.sample(furPositions[i * 3], furPositions[i * 3 + 1], furPositions[i * 3 + 2]);
+    for (let i = 0; i < furVertCount; i++) {
+      const o = i * 3;
+      sum += grid.sample(furPositions[o], furPositions[o + 1], furPositions[o + 2]);
     }
     cleanliness = THREE.MathUtils.clamp(1 - sum / initialDirtSum, 0, 1);
     return cleanliness;
