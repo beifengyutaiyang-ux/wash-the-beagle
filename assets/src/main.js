@@ -27,7 +27,7 @@ import { createActions } from './actions.js';
 import { createDynamics } from './dynamics.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
-import { playBark, playHowl, playStepSwitch, initAudio, toggleMute, isMuted } from './audio.js';
+import { playBark, playHowl, playStepSwitch, initAudio, toggleMute, isMuted, updateToolAudio, stopToolAudio } from './audio.js';
 import { GRID_RES, bindLocalFromHit, worldDirToLocal, isFaceLocal, isBellyLocal, zoneOf } from './grid.js';
 
 /* ================= 游戏状态 ================= */
@@ -99,7 +99,11 @@ const input = createInput({
     return lastLocal;
   },
   onBlink: () => gaze.triggerBlink(clock.elapsedTime),
-  onGestureEnd: () => tools.resetFlow(),
+  onGestureEnd: () => {
+    tools.resetFlow();
+    scrubFrameMoved = 0;
+    scrubSpeedSmooth = 0;
+  },
 });
 window.addEventListener('resize', () => sceneApi.resize());
 
@@ -153,6 +157,15 @@ function applyScrub(hit, lastLocal) {
   else if (isBellyLocal(local)) handleBellyTouch(nowT);
   let moved = 0;
   if (lastLocal) moved = local.distanceTo(lastLocal);
+  // 记录本帧在狗身上的拖动增量，供毛巾擦干/流水/吹风机连续音效实时响应手速
+  if (moved > 0.001) {
+    scrubFrameMoved += moved;
+    lastScrubMoveAt = nowT;
+  } else if (!lastLocal && state.step === 2) {
+    // 毛巾刚贴到毛上时给一次极轻的起手摩擦感
+    scrubFrameMoved += 0.022;
+    lastScrubMoveAt = nowT;
+  }
   // 沿拖动轨迹补点，保证擦除连续
   // 只有第 1 步水枪能冲掉污渍：判定收得更小、单次强度更低，
   // 同一块要反复冲几下才干净，不会随便冲冲就没了；
@@ -295,6 +308,8 @@ function selectStep(targetStep, fromUser = false) {
   if (state.step === next) return;
   state.step = next;
   state.scrubbing = false;
+  scrubFrameMoved = 0;
+  scrubSpeedSmooth = 0;
   tools.resetFlow();
   if (fromUser) playStepSwitch(next);
   if (next === 2) {
@@ -343,6 +358,9 @@ function clearCelebrateTimers() {
 
 function completeGame() {
   clearCelebrateTimers();
+  stopToolAudio();
+  scrubFrameMoved = 0;
+  scrubSpeedSmooth = 0;
   state.done = true;
   state.mode = 'showcase';
   state.scrubbing = false;
@@ -387,6 +405,9 @@ function takeSnapshot() {
 }
 function resetWash() {
   clearCelebrateTimers();
+  stopToolAudio();
+  scrubFrameMoved = 0;
+  scrubSpeedSmooth = 0;
   state.cleanliness = dirt.generate();
   state.wet = wetness.fill(0);
   state.peakWet = 0;
@@ -411,6 +432,9 @@ function resetWash() {
 }
 function enterPetMode() {
   clearCelebrateTimers();
+  stopToolAudio();
+  scrubFrameMoved = 0;
+  scrubSpeedSmooth = 0;
   state.mode = 'pet';
   state.lying = false; state.gettingUp = false;
   gaze.eyeCtl.happyClose = false;
@@ -426,6 +450,9 @@ function enterPetMode() {
 /* ================= 主循环 ================= */
 let lastCleanCheck = 0;
 let airDryAcc = 0;
+let scrubFrameMoved = 0;
+let scrubSpeedSmooth = 0;
+let lastScrubMoveAt = -10;
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -481,6 +508,16 @@ function animate() {
     scrubbing: state.scrubbing, t, dt,
     camera: sceneApi.camera, controlsTarget: sceneApi.controls.target,
   });
+  // 6.5 实时更新连续洗澡音效（流水声 / 毛巾擦干声 / 吹风机声）：按住且切步/松手自动平滑淡入淡出
+  const recentlyMoved = (t - lastScrubMoveAt) < 0.09;
+  const rawSpeed = (toolActive && recentlyMoved)
+    ? THREE.MathUtils.clamp((scrubFrameMoved / Math.max(dt, 0.008)) / 1.35, 0, 1)
+    : 0;
+  scrubFrameMoved = 0;
+  const speedRate = rawSpeed > scrubSpeedSmooth ? 18 : 14;
+  scrubSpeedSmooth += (rawSpeed - scrubSpeedSmooth) * (1 - Math.exp(-dt * speedRate));
+  if (scrubSpeedSmooth < 0.004 && rawSpeed === 0) scrubSpeedSmooth = 0;
+  updateToolAudio({ active: toolActive, step: state.step, speed: scrubSpeedSmooth, dt });
   if (state.mode === 'wash' && !state.done && state.wet > 0.35) {
     tools.updateWetDrips(dt, model.dogMesh, wetness.sampleLocal, state.wet);
   }

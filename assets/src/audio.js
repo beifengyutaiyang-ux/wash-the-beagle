@@ -2,8 +2,10 @@
 // 1. playBark(count)：BDCE 四条真实比格犬原声录音随机混用（防连重，C 号自动单声切片轮换），
 //    碰脸时自然发声；素材未就绪前自动回退兜底合成音。
 // 2. playHowl()：洗完澡结尾庆祝时的真实比格犬悠长仰天长啸“嗷呜呜呜~”。
-// 3. playStepSwitch(step)：切换冲洗/擦干/吹干工具时的轻脆柔和木琴水滴音。
-// 4. 轻快舒缓的后花园背景音乐（F 大调 92 BPM，温暖尼龙吉他分解和弦 + 轻盈拇指琴旋律 + 柔和低音拨弦 +
+// 3. updateToolAudio({ active, step, speed, dt })：实时物理合成三种连续洗澡音效——
+//    第 1 步花洒流水与水花声、第 2 步随手速响应的棉毛巾“沙沙”擦干声、第 3 步带启停转速的温暖吹风机风声。
+// 4. playStepSwitch(step)：切换冲洗/擦干/吹干工具时的轻脆柔和木琴水滴音。
+// 5. 轻快舒缓的后花园背景音乐（F 大调 92 BPM，温暖尼龙吉他分解和弦 + 轻盈拇指琴旋律 + 柔和低音拨弦 +
 //    极轻的午后草坪微风与偶发远景鸟鸣），首次手势自动解锁淡入，支持一键静音与切后台自动暂停。
 // 音频致谢：bark_{b,d,e}.mp3 源自 Freesound `Beagle_Boy_Bark` by n_audioman (CC BY 3.0)；
 //          bark_c.mp3 / beagle_howl.mp3 源自 Freesound by Jace (CC0 Public Domain)。
@@ -536,6 +538,271 @@ export function playHowl() {
       .catch(() => playBark(2));
   } else {
     playBark(2);
+  }
+}
+
+/* ================= 连续洗澡工具音效：流水 / 毛巾擦干 / 吹风机 ================= */
+let toolRig = null;
+let waterDropCd = 0;
+let dryerSpin = 0;       // 吹风机马达惯性转速 0~1（开机加速、关机减速停转）
+let towelVelSmooth = 0;  // 毛巾摩擦平滑速度 0~1（手停声停、来回擦拭出节奏感沙沙声）
+let bgmDuckSmooth = 0;
+
+// 生成 4 秒无缝循环噪声缓冲（首尾 0.16s 等功率余弦交叉淡化，彻底杜绝循环咔嗒接缝）
+function createSeamlessNoiseBuffer(c, kind = 'pink', sec = 4.0) {
+  const sr = c.sampleRate;
+  const len = Math.floor(sr * sec);
+  const xfade = Math.floor(sr * 0.16);
+  const raw = new Float32Array(len + xfade);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const w = Math.random() * 2 - 1;
+    if (kind === 'pink') {
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      raw[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + b3 + b4 + b5 + w * 0.5362) * 0.13));
+    } else {
+      // 柔化白噪（微弱平滑去掉刺耳高频毛刺，适合水雾与棉布摩擦声）
+      b0 = 0.32 * b0 + 0.68 * w;
+      raw[i] = b0 * 0.85;
+    }
+  }
+  const buf = c.createBuffer(1, len, sr);
+  const out = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    if (i < xfade) {
+      const t = i / xfade;
+      const gA = Math.sin(t * Math.PI * 0.5);
+      const gB = Math.cos(t * Math.PI * 0.5);
+      out[i] = raw[i] * gA + raw[len + i] * gB;
+    } else {
+      out[i] = raw[i];
+    }
+  }
+  return buf;
+}
+
+function ensureToolRig() {
+  if (toolRig || !ctx || !sfxGain) return toolRig;
+  const c = ctx;
+  const pinkBuf = createSeamlessNoiseBuffer(c, 'pink', 4.0);
+  const softBuf = createSeamlessNoiseBuffer(c, 'soft', 4.0);
+
+  const makeLoop = (buf) => {
+    const s = c.createBufferSource();
+    s.buffer = buf;
+    s.loop = true;
+    s.start(c.currentTime + 0.01, Math.random() * 2.5);
+    return s;
+  };
+
+  // --- 1. 冲洗流水声（花洒水流主体 + 水雾喷洒 + 柔和 LFO 涌动） ---
+  const waterBus = c.createGain();
+  waterBus.gain.value = 0;
+  waterBus.connect(sfxGain);
+
+  const wBodySrc = makeLoop(pinkBuf);
+  const wBodyBP = c.createBiquadFilter();
+  wBodyBP.type = 'bandpass';
+  wBodyBP.frequency.value = 650;
+  wBodyBP.Q.value = 0.85;
+  const wBodyG = c.createGain();
+  wBodyG.gain.value = 0.78;
+  wBodySrc.connect(wBodyBP); wBodyBP.connect(wBodyG); wBodyG.connect(waterBus);
+
+  const wLfo = c.createOscillator();
+  wLfo.type = 'sine';
+  wLfo.frequency.value = 3.1;
+  const wLfoG = c.createGain();
+  wLfoG.gain.value = 115;
+  wLfo.connect(wLfoG); wLfoG.connect(wBodyBP.frequency);
+  wLfo.start();
+
+  const wSpraySrc = makeLoop(softBuf);
+  const wSprayBP = c.createBiquadFilter();
+  wSprayBP.type = 'bandpass';
+  wSprayBP.frequency.value = 2350;
+  wSprayBP.Q.value = 1.15;
+  const wSprayG = c.createGain();
+  wSprayG.gain.value = 0.24;
+  wSpraySrc.connect(wSprayBP); wSprayBP.connect(wSprayG); wSprayG.connect(waterBus);
+
+  // --- 2. 毛巾擦干声（棉布擦拭湿毛的双频段沙沙声，完全跟手速响应） ---
+  const towelBus = c.createGain();
+  towelBus.gain.value = 0;
+  towelBus.connect(sfxGain);
+
+  const tSrc1 = makeLoop(pinkBuf);
+  const tHP = c.createBiquadFilter();
+  tHP.type = 'highpass';
+  tHP.frequency.value = 340;
+  const tMidBP = c.createBiquadFilter();
+  tMidBP.type = 'bandpass';
+  tMidBP.frequency.value = 880;
+  tMidBP.Q.value = 1.25;
+  const tMidG = c.createGain();
+  tMidG.gain.value = 0.85;
+  tSrc1.connect(tHP); tHP.connect(tMidBP); tMidBP.connect(tMidG); tMidG.connect(towelBus);
+
+  const tSrc2 = makeLoop(softBuf);
+  const tHiBP = c.createBiquadFilter();
+  tHiBP.type = 'bandpass';
+  tHiBP.frequency.value = 2250;
+  tHiBP.Q.value = 1.55;
+  const tHiG = c.createGain();
+  tHiG.gain.value = 0.34;
+  tSrc2.connect(tHiBP); tHiBP.connect(tHiG); tHiG.connect(towelBus);
+
+  // --- 3. 吹风机声音（温暖呼呼气流 + 风口共鸣 + 带启停惯性转速的柔和马达低嗡） ---
+  const dryerBus = c.createGain();
+  dryerBus.gain.value = 0;
+  dryerBus.connect(sfxGain);
+
+  const dAirSrc = makeLoop(pinkBuf);
+  const dAirLP = c.createBiquadFilter();
+  dAirLP.type = 'lowpass';
+  dAirLP.frequency.value = 1280;
+  dAirLP.Q.value = 0.72;
+  const dAirG = c.createGain();
+  dAirG.gain.value = 0.72;
+  dAirSrc.connect(dAirLP); dAirLP.connect(dAirG); dAirG.connect(dryerBus);
+
+  const dNozzleBP = c.createBiquadFilter();
+  dNozzleBP.type = 'bandpass';
+  dNozzleBP.frequency.value = 560;
+  dNozzleBP.Q.value = 1.35;
+  const dNozzleG = c.createGain();
+  dNozzleG.gain.value = 0.32;
+  dAirSrc.connect(dNozzleBP); dNozzleBP.connect(dNozzleG); dNozzleG.connect(dryerBus);
+
+  const dMotor1 = c.createOscillator();
+  dMotor1.type = 'triangle';
+  dMotor1.frequency.value = 148;
+  const dMotor2 = c.createOscillator();
+  dMotor2.type = 'sine';
+  dMotor2.frequency.value = 296;
+  const dMotorLP = c.createBiquadFilter();
+  dMotorLP.type = 'lowpass';
+  dMotorLP.frequency.value = 430;
+  const dMotor1G = c.createGain(); dMotor1G.gain.value = 0.085;
+  const dMotor2G = c.createGain(); dMotor2G.gain.value = 0.042;
+  dMotor1.connect(dMotor1G); dMotor1G.connect(dMotorLP);
+  dMotor2.connect(dMotor2G); dMotor2G.connect(dMotorLP);
+  dMotorLP.connect(dryerBus);
+  dMotor1.start();
+  dMotor2.start();
+
+  toolRig = {
+    waterBus, wSprayBP, wSprayG,
+    towelBus, tMidBP, tHiBP,
+    dryerBus, dAirLP, dNozzleBP, dMotor1, dMotor2,
+  };
+  return toolRig;
+}
+
+// 冲水时的随机微弱水珠/水花泡泡声（让水流听起来像真打在湿毛上而不是干噪声）
+function spawnWaterDroplet(now, intensity) {
+  if (!ctx || !sfxGain || muted) return;
+  const f0 = 640 + Math.random() * 520;
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(f0, now);
+  osc.frequency.exponentialRampToValueAtTime(f0 * (1.35 + Math.random() * 0.25), now + 0.032);
+  const g = ctx.createGain();
+  const peak = (0.022 + Math.random() * 0.018) * intensity;
+  g.gain.setValueAtTime(0.0001, now);
+  g.gain.linearRampToValueAtTime(peak, now + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+  osc.connect(g);
+  g.connect(sfxGain);
+  osc.start(now);
+  osc.stop(now + 0.045);
+}
+
+// 每帧由 main.js 驱动连续洗澡工具音效（零卡音、随拖动速度实时变化、松手/切步柔和收尾）
+export function updateToolAudio({ active = false, step = 1, speed = 0, dt = 0.016 } = {}) {
+  const safeDt = Math.min(Math.max(dt, 0.001), 0.05);
+  const canPlay = !muted && active && ctx && ctx.state === 'running';
+  if (!toolRig) {
+    if (!canPlay) return;
+    ensureToolRig();
+    if (!toolRig) return;
+  }
+
+  const now = ctx.currentTime;
+  const sp = Math.max(0, Math.min(1, speed));
+
+  // 1. 冲洗流水声（第 1 步按住即响，移动冲刷时水雾更清亮活泼 + 水花泡泡点缀）
+  const wantWater = canPlay && step === 1;
+  const waterTarget = wantWater ? (0.24 + 0.09 * sp) : 0;
+  toolRig.waterBus.gain.setTargetAtTime(waterTarget, now, wantWater ? 0.045 : 0.095);
+  if (wantWater) {
+    toolRig.wSprayBP.frequency.setTargetAtTime(2250 + 820 * sp, now, 0.08);
+    toolRig.wSprayG.gain.setTargetAtTime(0.22 + 0.14 * sp, now, 0.08);
+    waterDropCd -= safeDt;
+    if (waterDropCd <= 0) {
+      spawnWaterDroplet(now + 0.004, 0.75 + 0.55 * sp);
+      waterDropCd = (0.065 + Math.random() * 0.085) / (1 + 0.45 * sp);
+    }
+  } else {
+    waterDropCd = 0.02;
+  }
+
+  // 2. 毛巾擦干声（第 2 步严格随手速响起：来回擦出节奏感沙沙声，手停立刻安静）
+  const wantTowel = canPlay && step === 2;
+  const targetVel = wantTowel ? Math.pow(sp, 0.72) : 0;
+  const velTau = targetVel > towelVelSmooth ? 0.045 : 0.075;
+  towelVelSmooth += (targetVel - towelVelSmooth) * (1 - Math.exp(-safeDt / velTau));
+  if (towelVelSmooth < 0.004 && targetVel === 0) towelVelSmooth = 0;
+
+  const towelTarget = wantTowel ? (0.38 * towelVelSmooth) : 0;
+  toolRig.towelBus.gain.setTargetAtTime(towelTarget, now, wantTowel ? 0.032 : 0.06);
+  if (wantTowel && towelVelSmooth > 0.01) {
+    toolRig.tMidBP.frequency.setTargetAtTime(780 + 460 * towelVelSmooth, now, 0.05);
+    toolRig.tHiBP.frequency.setTargetAtTime(2050 + 850 * towelVelSmooth, now, 0.05);
+  }
+
+  // 3. 吹风机声音（第 3 步按住即响，带马达开机加速 / 松手减速停转惯性）
+  const wantDryer = canPlay && step === 3;
+  const spinRate = wantDryer ? 6.5 : 4.2;
+  dryerSpin += ((wantDryer ? 1 : 0) - dryerSpin) * (1 - Math.exp(-safeDt * spinRate));
+  if (dryerSpin < 0.004 && !wantDryer) dryerSpin = 0;
+
+  const dryerGain = dryerSpin > 0.004 ? ((0.24 + 0.06 * sp) * Math.pow(dryerSpin, 0.85)) : 0;
+  toolRig.dryerBus.gain.setTargetAtTime(dryerGain, now, wantDryer ? 0.055 : 0.09);
+  if (dryerSpin > 0.004) {
+    const pitchFactor = 0.64 + 0.36 * dryerSpin;
+    toolRig.dMotor1.frequency.setTargetAtTime(148 * pitchFactor, now, 0.04);
+    toolRig.dMotor2.frequency.setTargetAtTime(296 * pitchFactor, now, 0.04);
+    toolRig.dAirLP.frequency.setTargetAtTime((820 + 460 * dryerSpin) + 340 * sp, now, 0.06);
+    toolRig.dNozzleBP.frequency.setTargetAtTime(440 + 150 * dryerSpin + 90 * sp, now, 0.06);
+  }
+
+  // 4. 柔和 BGM 避让（使用洗澡工具时背景吉他微微退让 ~16%，松手后柔和回升）
+  if (bgmRunning && bgmGain) {
+    const anyTool = wantWater || (wantTowel && towelVelSmooth > 0.08) || dryerSpin > 0.08;
+    const targetDuck = anyTool ? 1 : 0;
+    bgmDuckSmooth += (targetDuck - bgmDuckSmooth) * (1 - Math.exp(-safeDt * 4.5));
+    const targetBgm = 0.32 * (1 - 0.16 * bgmDuckSmooth);
+    bgmGain.gain.setTargetAtTime(targetBgm, now, 0.12);
+  }
+}
+
+export function stopToolAudio() {
+  dryerSpin = 0;
+  towelVelSmooth = 0;
+  bgmDuckSmooth = 0;
+  if (!toolRig || !ctx) return;
+  const now = ctx.currentTime;
+  toolRig.waterBus.gain.setTargetAtTime(0, now, 0.05);
+  toolRig.towelBus.gain.setTargetAtTime(0, now, 0.04);
+  toolRig.dryerBus.gain.setTargetAtTime(0, now, 0.06);
+  if (bgmRunning && bgmGain) {
+    bgmGain.gain.setTargetAtTime(0.32, now, 0.15);
   }
 }
 
