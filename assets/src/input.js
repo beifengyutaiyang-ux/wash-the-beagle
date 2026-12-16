@@ -33,11 +33,11 @@ export function createInput({ canvas, camera, sceneApi, model, state, onHit, onM
   // 全项目唯一的蒙皮射线检测入口：pointerdown 时一次、拖动时每帧至多
   // 一次（processPending），避免多个模块各自监听、重复做高开销检测。
   function raycastDog() {
+    raycaster.setFromCamera(pointerNDC, camera);
     const dogMesh = model.dogMesh;
     if (!dogMesh) return null;
-    raycaster.setFromCamera(pointerNDC, camera);
     const hits = raycaster.intersectObject(dogMesh, false);
-    return hits.length? hits[0]: null;
+    return hits.length ? hits[0] : null;
   }
 
   // 当前落下的指针集合：区分单指操作和双指视角的关键
@@ -82,10 +82,12 @@ export function createInput({ canvas, camera, sceneApi, model, state, onHit, onM
     if (activePointers.size > 0) resetPointerState();
   }, { passive: true });
   canvas.addEventListener('pointerdown', (e) => {
+    // 桌面鼠标右键/中键交给 OrbitControls 旋转与缩放，不触发工具
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     activePointers.add(e.pointerId);
     setNDC(e);
     onBlink();
-    if (state.mode === 'showcase') return;
+    if (state.mode === 'showcase' || state.mode === 'photo') return;
     if (activePointers.size >= 2) {
       // 第二根手指落下：立刻停下单指的洗澡 / 抚摸操作，
       // 这一手势整体交给双指视角（OrbitControls 的 TWO = DOLLY_ROTATE）。
@@ -101,20 +103,26 @@ export function createInput({ canvas, camera, sceneApi, model, state, onHit, onM
       sceneApi.controls.enabled = true;
       return;
     }
+    // 无论按在小比格身上还是画面任意空白处，单指/左键一律呼出并启用当前工具，
+    // 拖到狗身上即无缝衔接冲水/擦干/吹干/抚摸，拖到空白处也能持续喷水/移动毛巾/吹风。
+    state.scrubbing = true;
+    scrubPointerId = e.pointerId;
+    // 只有鼠标 / 触控笔还走“按住工具时关掉左键旋转”的拦截（桌面可右键转视角）；
+    // 触摸单指由 touches.ONE = null 天然不转，不需要关
+    if (e.pointerType !== 'touch') sceneApi.controls.enabled = false;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* 兼容非捕获环境 */ }
     const hit = raycastDog();
     if (hit) {
-      state.scrubbing = true;
-      scrubPointerId = e.pointerId;
-      // 只有鼠标 / 触控笔还走“拖狗身上时关掉旋转”的旧拦截；
-      // 触摸单指由 touches.ONE = null 天然不转，不需要关
-      if (e.pointerType!== 'touch') sceneApi.controls.enabled = false;
-      canvas.setPointerCapture(e.pointerId);
       lastLocal = bindLocalFromHit(hit, model.dogMesh);
       if (state.mode === 'pet') state.petting = true;
       // 命中分发给 main：洗澡/抚摸的业务都在 main，input 只管手势与射线。
       // 回调返回新的 lastLocal（绑定姿态坐标），input 保存供下一次拖动用。
       const nl = onHit(hit, lastLocal);
       if (nl) lastLocal = nl;
+    } else {
+      lastLocal = null;
+      state.petting = false;
+      if (onMiss) onMiss(raycaster);
     }
   });
   canvas.addEventListener('pointermove', (e) => {
@@ -152,17 +160,20 @@ export function createInput({ canvas, camera, sceneApi, model, state, onHit, onM
   });
 
   // main 每帧调用：拖动中且有待处理移动时做一次射线并分发命中；
-  // 没命中（拖出狗身）就断开 lastLocal，并通知 onMiss 释放脸部闭眼/肚皮计时。
+  // 没命中（按在或拖到空白处）就断开 lastLocal，并把当前射线传给 onMiss，
+  // 以便工具在空中/草坪上继续实时跟随并喷水/摆位。
   function processPending() {
     if (!state.scrubbing || !pendingHit) return;
     pendingHit = false;
     const hit = raycastDog();
     if (hit) {
+      if (state.mode === 'pet') state.petting = true;
       const nl = onHit(hit, lastLocal);
       if (nl) lastLocal = nl;
     } else {
       lastLocal = null;
-      if (onMiss) onMiss();
+      state.petting = false;
+      if (onMiss) onMiss(raycaster);
     }
   }
 

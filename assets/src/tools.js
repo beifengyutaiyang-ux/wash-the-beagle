@@ -261,11 +261,85 @@ export function createTools(scene, platformTop) {
 
   const _n = new THREE.Vector3();
   const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+  const _airPlane = new THREE.Plane();
+  const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(platformTop + 0.02));
+  const _airPt = new THREE.Vector3(), _groundPt = new THREE.Vector3(), _airNormal = new THREE.Vector3();
   const _zAxis = new THREE.Vector3(0, 0, 1);
+  const _yAxis = new THREE.Vector3(0, 1, 0);
   const toolTip = new THREE.Vector3(); // 当前工具喷口的世界坐标
   const toolFlow = new THREE.Vector3(); // 水流/气流的世界方向（喷口→命中点）
   let toolFlowValid = false;
   function resetFlow() { toolFlowValid = false;}
+
+  // 按在场景空白处（未命中狗身）时，为当前工具算出自然的世界空间瞄准点与朝向：
+  // - 水枪（step 1）：瞄准周围草坪时落到地面溅起水花，瞄准天空/远处时落在经过小狗深度的正对相机平面；
+  // - 毛巾 / 吹风机（step 2/3）：落在经过小狗深度的正对相机平面，大小比例始终舒适且一滑到狗身上即可无缝衔接。
+  function positionForAir(step, ray, camera, controlsTarget) {
+    if (!ray) return;
+    _airNormal.copy(camera.position).sub(controlsTarget).normalize();
+    _airPlane.setFromNormalAndCoplanarPoint(_airNormal, controlsTarget);
+    const hasPlane = ray.intersectPlane(_airPlane, _airPt) !== null;
+    if (!hasPlane) {
+      _airPt.copy(ray.origin).addScaledVector(ray.direction, 3.2);
+    }
+    const maxR = step === 1 ? 3.8 : 3.2;
+    const toTarget = _v1.copy(_airPt).sub(controlsTarget);
+    if (toTarget.length() > maxR) {
+      toTarget.setLength(maxR);
+      _airPt.copy(controlsTarget).add(toTarget);
+    }
+    const minY = step === 1 ? platformTop + 0.06 : platformTop + 0.14;
+    if (_airPt.y < minY) _airPt.y = minY;
+
+    let useNormal = _airNormal;
+    if (step === 1 && ray.direction.y < -0.04) {
+      if (ray.intersectPlane(_groundPlane, _groundPt) !== null) {
+        const gDist = _groundPt.distanceTo(controlsTarget);
+        const tGround = _groundPt.distanceTo(ray.origin);
+        const tPlane = _airPt.distanceTo(ray.origin);
+        if (tGround > 0.6 && gDist <= 4.2 && tGround <= tPlane + 2.2) {
+          _airPt.copy(_groundPt);
+          useNormal = _yAxis;
+        }
+      }
+    }
+
+    const pW = _airPt;
+    if (step === 1) {
+      hoseAim.copy(pW);
+      gunGroup.updateWorldMatrix(true, true);
+      const tipW0 = gunTip.getWorldPosition(_v3);
+      computeArcCtrl(tipW0, pW, _jetCtrl);
+      hosePivot.lookAt(_jetCtrl);
+      gunGroup.updateWorldMatrix(true, true);
+      const tipW = gunTip.getWorldPosition(_v3);
+      computeArcCtrl(tipW, pW, _jetCtrl);
+      const flowW = _v4.copy(pW).sub(_jetCtrl).normalize();
+      toolTip.copy(tipW);
+      toolFlow.copy(flowW);
+      toolFlowValid = true;
+      aimJet(tipW, pW);
+      hoseHitNormal.copy(useNormal);
+      reticle.position.copy(pW).addScaledVector(useNormal, 0.02);
+      reticle.lookAt(_v1.copy(pW).add(useNormal));
+    } else if (step === 3) {
+      const grp = dryerGroup;
+      const backDist = 0.85;
+      const camDir = _v1.copy(pW).sub(camera.position).normalize();
+      const right = _v2.crossVectors(camDir, camera.up).normalize();
+      grp.position.copy(pW).addScaledVector(camDir, -backDist).addScaledVector(right, 0.1);
+      grp.position.y += 0.05;
+      grp.lookAt(pW);
+      const tipW = dryerTip.getWorldPosition(_v3);
+      const flowW = _v4.copy(pW).sub(tipW).normalize();
+      toolTip.copy(tipW);
+      toolFlow.copy(flowW);
+      toolFlowValid = true;
+    } else if (step === 2) {
+      towelGroup.position.copy(pW).addScaledVector(useNormal, 0.03);
+      towelGroup.quaternion.setFromUnitVectors(_zAxis, useNormal);
+    }
+  }
 
   function positionForHit(step, hit, local, lastLocal, moved, camera) {
     // ---- 工具跟随命中点 + 毛发受力方向（本地空间） ----
@@ -374,6 +448,7 @@ export function createTools(scene, platformTop) {
   }
 
   let splashAcc = 0;
+  let dryerAcc = 0;
   let dripAcc = 0;
   const _dripWorld = new THREE.Vector3();
 
@@ -455,13 +530,33 @@ export function createTools(scene, platformTop) {
     if (reticle.visible) { const rp = 1 + Math.sin(t * 9) * 0.12; reticle.scale.set(rp, rp, rp); }
     towelGroup.visible = toolActive && step === 2;
     dryerGroup.visible = toolActive && step === 3;
+    // 按住吹风机不动（无论对着小狗还是空白处）也持续从风嘴吹出柔和气流粒子
+    if (dryerGroup.visible && toolFlowValid) {
+      dryerAcc += dt;
+      if (dryerAcc >= 0.045) {
+        dryerAcc = 0;
+        for (let i = 0; i < 3; i++) {
+          spawnParticle(
+            toolTip.x + (Math.random() - 0.5) * 0.05,
+            toolTip.y + (Math.random() - 0.5) * 0.05,
+            toolTip.z + (Math.random() - 0.5) * 0.05,
+            toolFlow.x * (2.3 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.3,
+            toolFlow.y * (2.3 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.25,
+            toolFlow.z * (2.3 + Math.random() * 0.8) + (Math.random() - 0.5) * 0.3,
+            0.26 + Math.random() * 0.14, 0.048 + Math.random() * 0.04,
+            0.78, 0.93, 1.0, 0.44, 0, 0);
+        }
+      }
+    } else {
+      dryerAcc = 0;
+    }
     return toolActive;
   }
 
   return {
     gunGroup, hosePivot, gunTip, hoseAim, dryerGroup, dryerTip, towelGroup,
     jetMesh, reticle, aimJet,
-    spawnParticle, updateParticles, positionForHit, spawnStepParticles,
+    spawnParticle, updateParticles, positionForHit, positionForAir, spawnStepParticles,
     updateWetDrips, updateFrame, resetFlow,
     get toolFlowValid() { return toolFlowValid;},
   };

@@ -61,6 +61,8 @@ export function createScene(canvas) {
   function createControls() {
     const c = new OrbitControls(camera, canvas);
     c.touches = { ONE: null, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    // 桌面端左键任意处呼出并操控工具，右键拖动旋转视角、滚轮缩放
+    c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
     c.target.set(0, 0.85, DOG_Z);
     c.enableDamping = true;
     c.dampingFactor = 0.06;

@@ -101,13 +101,21 @@ const input = createInput({
   sceneApi, model, state,
   // input 只管手势与射线，命中后的业务在这里分发；返回新的 lastLocal
   onHit: (hit, lastLocal) => {
+    isHittingDog = true;
     if (state.mode === 'pet') return applyPet(hit, lastLocal);
     if (!state.done) return applyScrub(hit, lastLocal);
     return lastLocal;
   },
-  onMiss: () => releaseTouchTargets(clock.elapsedTime),
+  onMiss: (raycaster) => {
+    isHittingDog = false;
+    releaseFaceHoldOnly(clock.elapsedTime);
+    if (state.mode === 'wash' && !state.done && raycaster) {
+      tools.positionForAir(state.step, raycaster.ray, sceneApi.camera, sceneApi.controls.target);
+    }
+  },
   onBlink: () => gaze.triggerBlink(clock.elapsedTime),
   onGestureEnd: () => {
+    isHittingDog = false;
     tools.resetFlow();
     scrubFrameMoved = 0;
     scrubSpeedSmooth = 0;
@@ -119,11 +127,13 @@ window.addEventListener('resize', () => sceneApi.resize());
 /* ================= 命中业务：抚摸 / 洗澡 ================= */
 // 碰脸与碰肚皮持续态：
 // 1) 交互点刚落到脸上时叫一声+张嘴一次+闭眼；只要一直停在脸上就持续保持闭眼且不再重复叫；离开脸部或松手后睁眼。
-// 2) 交互点停留在右侧白色肚皮持续约 1.5 秒后再触发侧躺，避免擦过肚皮时误触躺下。
+// 2) 交互点停留在或轻扫在右侧整块白色肚皮区域内累计满 1.5 秒即触发侧躺（轻微滑出边缘有短瞬宽容，避免来回轻扫时误清空计时）。
 const BELLY_LIE_HOLD_SEC = 1.5;
+let isHittingDog = false;
 let isTouchingFace = false;
 let isTouchingBelly = false;
 let bellyHoldSec = 0;
+let bellyMissSec = 0;
 
 function handleFaceTouch(nowT) {
   if (gaze.reactFace(nowT)) {
@@ -138,13 +148,19 @@ function handleBellyTouch(nowT) {
   if (state.lying || state.gettingUp) dynamics.cancelHappyTail();
 }
 
-function releaseTouchTargets(nowT) {
+// 仅离开狗身/空白处时立刻解除闭眼与当前肚皮命中标记，保留 bellyHoldSec 由主循环宽容窗平滑处理
+function releaseFaceHoldOnly(nowT) {
   if (isTouchingFace) {
     isTouchingFace = false;
     gaze.setFaceHold(false, nowT);
   }
   isTouchingBelly = false;
+}
+
+function releaseTouchTargets(nowT) {
+  releaseFaceHoldOnly(nowT);
   bellyHoldSec = 0;
+  bellyMissSec = 0;
 }
 
 function updateBodyTouchState(local, nowT) {
@@ -350,8 +366,10 @@ function selectStep(targetStep, fromUser = false) {
   if (state.step === next) return;
   state.step = next;
   state.scrubbing = false;
+  isHittingDog = false;
   scrubFrameMoved = 0;
   scrubSpeedSmooth = 0;
+  releaseTouchTargets(clock.elapsedTime);
   tools.resetFlow();
   if (fromUser) playStepSwitch(next);
   if (next === 2) {
@@ -401,6 +419,7 @@ function clearCelebrateTimers() {
 function completeGame() {
   clearCelebrateTimers();
   stopToolAudio();
+  isHittingDog = false;
   releaseTouchTargets(clock.elapsedTime);
   scrubFrameMoved = 0;
   scrubSpeedSmooth = 0;
@@ -449,6 +468,7 @@ function takeSnapshot() {
 function resetWash() {
   clearCelebrateTimers();
   stopToolAudio();
+  isHittingDog = false;
   releaseTouchTargets(clock.elapsedTime);
   scrubFrameMoved = 0;
   scrubSpeedSmooth = 0;
@@ -477,6 +497,7 @@ function resetWash() {
 function enterPetMode() {
   clearCelebrateTimers();
   stopToolAudio();
+  isHittingDog = false;
   releaseTouchTargets(clock.elapsedTime);
   scrubFrameMoved = 0;
   scrubSpeedSmooth = 0;
@@ -511,31 +532,40 @@ function animate() {
   input.processPending();
   // 4. 眨眼 + 目光与张嘴下颌角叠加（绝对量，快照在 gaze 内部）
   gaze.update({ now: t, dt, headLead: actions.headLead(t) });
-  // 4.2 若玩家按住水柱/吹风机停在耳朵上不动，仍持续向耳朵输送水流/气流物理激励；
-  // 同时推进“持续碰脸保持闭眼”与“持续碰右侧白肚皮 1.5 秒触发躺下”计时
-  const holdingActive = (state.scrubbing && !state.done && state.mode === 'wash') || state.petting;
+  // 4.2 若玩家按住水柱/吹风机停在狗身上，持续向耳朵输送水流/气流物理激励；
+  // 同时推进“持续碰脸保持闭眼”与“在右侧整块白肚皮区域内持续停留/移动满 1.5 秒触发躺下”计时
+  const holdingActive = state.scrubbing && ((state.mode === 'wash' && !state.done) || state.mode === 'pet');
   if (holdingActive) {
     if (isTouchingFace) {
       gaze.setFaceHold(true, t);
       dynamics.sustainHappyTail(t);
     }
     if (isTouchingBelly && !state.lying && !state.gettingUp && state.mode !== 'showcase') {
+      bellyMissSec = 0;
       bellyHoldSec += dt;
       if (bellyHoldSec >= BELLY_LIE_HOLD_SEC) {
         bellyHoldSec = 0;
+        bellyMissSec = 0;
         isTouchingBelly = false;
         handleBellyTouch(t);
       }
-    } else if (!isTouchingBelly) {
-      bellyHoldSec = Math.max(0, bellyHoldSec - dt * 3.5);
+    } else if (!isTouchingBelly && bellyHoldSec > 0) {
+      // 在整块白肚皮区域内滑动时若短瞬滑出边缘（<=0.25s），保留已累计计时不立刻清零；
+      // 离开超过 0.25s 后再缓慢回退，让区域停留 1.5s 触发躺下自然顺手
+      bellyMissSec += dt;
+      if (bellyMissSec > 0.25) {
+        bellyHoldSec = Math.max(0, bellyHoldSec - dt * 1.1);
+      }
     }
-    dynamics.applyToolImpulse({
-      now: t,
-      local: fur.sharedUniforms.uHitLocal.value,
-      pushDirLocal: fur.sharedUniforms.uPushDir.value,
-      step: state.step,
-      mode: state.mode,
-    });
+    if (isHittingDog) {
+      dynamics.applyToolImpulse({
+        now: t,
+        local: fur.sharedUniforms.uHitLocal.value,
+        pushDirLocal: fur.sharedUniforms.uPushDir.value,
+        step: state.step,
+        mode: state.mode,
+      });
+    }
   } else if (isTouchingFace || isTouchingBelly || bellyHoldSec > 0) {
     releaseTouchTargets(t);
   }
@@ -583,9 +613,9 @@ function animate() {
   if (state.mode === 'wash' && !state.done && state.wet > 0.35) {
     tools.updateWetDrips(dt, model.dogMesh, wetness.sampleLocal, state.wet);
   }
-  // 7. 毛发 uniforms：飘动只认吹风机真在吹；压伏吹风弱于水流/毛巾
-  const flutterTarget = (state.mode === 'wash' && state.step === 3 && state.scrubbing) ? 1 : 0;
-  const pushTarget = toolActive ? (state.step === 3 ? 0.55 : 1.0) : (state.petting ? 0.8 : 0);
+  // 7. 毛发 uniforms：飘动与压伏仅在工具实际命中狗身时生效，喷在空白处不误压狗毛
+  const flutterTarget = (state.mode === 'wash' && state.step === 3 && state.scrubbing && isHittingDog) ? 1 : 0;
+  const pushTarget = (toolActive && isHittingDog) ? (state.step === 3 ? 0.55 : 1.0) : (state.petting && isHittingDog ? 0.8 : 0);
   fur.update({ t, dt, wet: state.wet, done: state.done, flutterTarget, pushTarget });
   // 8. 环境动画 + 呼吸/重量层 + 粒子 + 视角阻尼
   sceneApi.updateAmbient(t, dt);
