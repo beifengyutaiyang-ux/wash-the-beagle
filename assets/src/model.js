@@ -105,10 +105,10 @@ function makePawPadMaterials() {
     sheenColor: new THREE.Color(0xffd8e1),
   });
 
-  // 脚底嫩肉之间的浅粉肉膜过渡薄底衬（弱化脚底纯白底色与肉垫间的生硬边界）
+  // 脚底嫩肉之间的柔和暖奶杏色底衬（与周围暖奶棕绒毛自然衔接，衬托粉色梅花肉垫干净清爽）
   const underMat = new THREE.MeshStandardMaterial({
-    color: 0xf4cdd5,
-    roughness: 0.88,
+    color: 0xe6c8b6,
+    roughness: 0.84,
     metalness: 0,
   });
 

@@ -50,12 +50,20 @@ export function createDirt() {
         const py = dirtMinV.y + (iy + 0.5) / R * dirtSizeV.y;
         const ny = (py - dirtMinV.y) / dirtSizeV.y;
         const px = dirtMinV.x + (ix + 0.5) / R * dirtSizeV.x;
-        // 仅保留眼周与鼻尖干净，让白胸口、额头、两颊和大耳朵都能清晰看到深灰脏污
+        // 仅保留眼周、鼻尖与四只脚底板干净：脚底板平贴地面平时冲不到，保持干净避免侧躺时一圈黑脏
         const dEyeL = Math.hypot(px + 0.1286, py - 0.6271, pz - 0.6860);
         const dEyeR = Math.hypot(px - 0.1200, py - 0.6279, pz - 0.6854);
         const eyeKeep = smoothstep(0.095, 0.165, Math.min(dEyeL, dEyeR));
         const noseKeep = 1 - smoothstep(0.78, 0.87, pz) * 0.92;
-        const faceMask = eyeKeep * noseKeep;
+        const pawD = Math.min(
+          Math.hypot(px - 0.240, pz - 0.352),
+          Math.hypot(px + 0.242, pz - 0.348),
+          Math.hypot(px - 0.233, pz + 0.786),
+          Math.hypot(px + 0.231, pz + 0.787)
+        );
+        const soleMask = (1 - smoothstep(-0.858, -0.818, py)) * (1 - smoothstep(0.062, 0.098, pawD));
+        const pawSoleKeep = 1 - soleMask * 0.96;
+        const faceMask = eyeKeep * noseKeep * pawSoleKeep;
         const lowBoost = 1 - smoothstep(0.06, 0.48, ny);
         // 胸前与头顶白色毛区略增脏污层次，确保一开始就能一眼看出脏脏的小比格
         const chestWhiteBoost = (pz > 0.18 && pz < 0.60 && py < 0.34) ? 0.22 : 0;

@@ -136,21 +136,43 @@ export function createFur({ eyeCenters, pawCenters = [] }) {
       shader.uniforms.uDirtMin = sharedUniforms.uDirtMin;
       shader.uniforms.uDirtInvSize = sharedUniforms.uDirtInvSize;
       shader.uniforms.uHeadZ = sharedUniforms.uHeadZ;
+      shader.uniforms.uPaw0 = sharedUniforms.uPaw0;
+      shader.uniforms.uPaw1 = sharedUniforms.uPaw1;
+      shader.uniforms.uPaw2 = sharedUniforms.uPaw2;
+      shader.uniforms.uPaw3 = sharedUniforms.uPaw3;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLocalPos = position;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nuniform float uWet;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nuniform float uWet;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;\nuniform vec2 uPaw0;\nuniform vec2 uPaw1;\nuniform vec2 uPaw2;\nuniform vec2 uPaw3;')
         .replace('#include <map_fragment>', `#include <map_fragment>
           {
-            // 脏污直接按 3D 网格采样（dirt.js 已保留眼周与鼻尖干净），胸前与头部白毛上的深灰泥斑清晰可见
+            // 脚底板周边毛色美化：中和原模型脚底发暗发黑的烘焙阴影，润色成温暖干净的浅奶棕色软毛，衬托粉色梅花肉垫
+            float pawBaseD = min(
+              min( length( vLocalPos.xz - uPaw0 ), length( vLocalPos.xz - uPaw1 ) ),
+              min( length( vLocalPos.xz - uPaw2 ), length( vLocalPos.xz - uPaw3 ) )
+            );
+            float soleClean = ( 1.0 - smoothstep( -0.858, -0.812, vLocalPos.y ) ) * ( 1.0 - smoothstep( 0.058, 0.105, pawBaseD ) );
+            vec3 warmPawTan = vec3( 0.72, 0.56, 0.43 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, warmPawTan, soleClean * 0.88 );
+            // 脏污直接按 3D 网格采样（dirt.js 已保留眼周、鼻尖与脚底板干净），胸前与头部白毛上的深灰泥斑清晰可见
             float dirtA = texture2D( uDirt3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            dirtA = pow( dirtA, 0.68 );
+            dirtA = pow( dirtA, 0.68 ) * ( 1.0 - soleClean * 0.92 );
             diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.94 );
             // 湿透态改柔和的清爽浅灰水润感（不再发黑），擦干/吹干后平滑恢复雪白蓬松
             float wetA = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            diffuseColor.rgb *= mix( 1.0, 0.76, wetA );
+            diffuseColor.rgb *= mix( 1.0, 0.76, wetA * ( 1.0 - soleClean * 0.5 ) );
             diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.95, 0.97, 1.0 ), wetA * 0.45 );
+          }`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          {
+            // 脚底板轻补柔和暖光，中和原贴图 ORM 踩地黑 AO 阴影，侧躺露脚底板时清爽干净不发黑
+            float pawEmitD = min(
+              min( length( vLocalPos.xz - uPaw0 ), length( vLocalPos.xz - uPaw1 ) ),
+              min( length( vLocalPos.xz - uPaw2 ), length( vLocalPos.xz - uPaw3 ) )
+            );
+            float soleLift = ( 1.0 - smoothstep( -0.858, -0.815, vLocalPos.y ) ) * ( 1.0 - smoothstep( 0.055, 0.102, pawEmitD ) );
+            totalEmissiveRadiance += diffuseColor.rgb * ( 0.18 * soleLift );
           }`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           {
@@ -243,20 +265,20 @@ export function createFur({ eyeCenters, pawCenters = [] }) {
             float eyeDistF = min( distance( vLocalPos, uEyeA ), distance( vLocalPos, uEyeB ) );
             if ( eyeDistF < 0.088 ) discard;
             // 脚底板梅花肉垫核心区清毛：躺下露出脚底板时粉色嫩肉干干净净、不被毛发盖住
-            if ( vLocalPos.y < -0.858 ) {
-              float pawDF = min(
-                min( length( vLocalPos.xz - uPaw0 ), length( vLocalPos.xz - uPaw1 ) ),
-                min( length( vLocalPos.xz - uPaw2 ), length( vLocalPos.xz - uPaw3 ) )
-              );
-              if ( pawDF < 0.056 ) discard;
-            }
+            float pawDF = min(
+              min( length( vLocalPos.xz - uPaw0 ), length( vLocalPos.xz - uPaw1 ) ),
+              min( length( vLocalPos.xz - uPaw2 ), length( vLocalPos.xz - uPaw3 ) )
+            );
+            if ( vLocalPos.y < -0.858 && pawDF < 0.056 ) discard;
+            float soleEdge = ( 1.0 - smoothstep( -0.856, -0.812, vLocalPos.y ) ) * ( 1.0 - smoothstep( 0.060, 0.105, pawDF ) );
             // 脸上也长毛（长度在顶点阶段已按 furMask 压短），不再整片 discard
             // 毛色取自模型 diffuse 贴图（mint 的毛色在贴图里，不在顶点色里）
             vec3 furCol = texture2D( uFurMap, vShellUv ).rgb;
+            furCol = mix( furCol, vec3( 0.76, 0.60, 0.46 ), soleEdge * 0.85 );
             float strand = texture2D( uNoiseMap, vShellUv * 4.0 ).r;
             if ( strand < mix( 0.28, 0.80, uShellT ) ) discard;
             float dirtA = texture2D( uDirt3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            dirtA = pow( dirtA, 0.68 );
+            dirtA = pow( dirtA, 0.68 ) * ( 1.0 - soleEdge * 0.92 );
             diffuseColor.rgb = furCol * mix( 0.86, 1.08, uShellT );
             diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.92 );
             // 湿透态改柔和浅灰，擦干半白，吹干后恢复干净雪白

@@ -110,6 +110,41 @@ function prefetchRealAudio() {
   }
 }
 
+// 专门定位 beagle_howl.mp3 后半段（避开前半段尖锐惨叫，精准截取后半段浑厚悠长的“嗷呜呜~”）
+function extractSecondHowlSlice(buf) {
+  const sr = buf.sampleRate;
+  const ch = buf.getChannelData(0);
+  const win = Math.max(1, Math.floor(sr * 0.015));
+  const nWin = Math.floor(ch.length / win);
+  const startWin = Math.min(nWin - 1, Math.floor((buf.duration * 0.50) / 0.015));
+  const env = new Float32Array(nWin);
+  let peak = 0;
+  for (let w = startWin; w < nWin; w++) {
+    let sum = 0;
+    const base = w * win;
+    for (let i = 0; i < win; i++) {
+      const v = ch[base + i];
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / win);
+    env[w] = rms;
+    if (rms > peak) peak = rms;
+  }
+  if (peak < 1e-4) {
+    const fallbackStart = buf.duration * 0.52;
+    return [{ start: fallbackStart, dur: Math.max(1.2, buf.duration - fallbackStart - 0.02) }];
+  }
+  const thrOn = peak * 0.08;
+  const thrOff = peak * 0.03;
+  let s0 = startWin;
+  while (s0 < nWin - 1 && env[s0] < thrOn) s0++;
+  let s1 = nWin - 1;
+  while (s1 > s0 && env[s1] < thrOff) s1--;
+  const start = Math.max(buf.duration * 0.50, (s0 - 1) * 0.015);
+  const end = Math.min(buf.duration, (s1 + 4) * 0.015);
+  return [{ start, dur: Math.max(1.2, end - start) }];
+}
+
 function decodeAllRealAudio() {
   if (decodeTriggered || !ctx) return;
   decodeTriggered = true;
@@ -124,7 +159,7 @@ function decodeAllRealAudio() {
     }).then((buf) => {
       if (!buf) return;
       const slices = spec.key === 'howl'
-        ? [{ start: 0.02, dur: Math.min(2.38, Math.max(1.5, buf.duration - 0.04)) }]
+        ? extractSecondHowlSlice(buf)
         : extractVoiceSlices(buf, !!spec.splitMulti);
       decodedSamples.set(spec.key, { buffer: buf, slices, gain: spec.gain });
     }).catch(() => {});
@@ -492,7 +527,7 @@ export function playHowl() {
         if (!buf) return;
         const entry = {
           buffer: buf,
-          slices: [{ start: 0.02, dur: Math.min(2.38, Math.max(1.5, buf.duration - 0.04)) }],
+          slices: extractSecondHowlSlice(buf),
           gain: REAL_HOWL_SPEC.gain,
         };
         decodedSamples.set('howl', entry);
