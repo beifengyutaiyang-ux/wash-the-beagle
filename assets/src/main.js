@@ -26,7 +26,7 @@ import { createGaze } from './gaze.js';
 import { createActions } from './actions.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
-import { playBark } from './audio.js';
+import { playBark, playStepSwitch, initAudio, toggleMute, isMuted } from './audio.js';
 import { GRID_RES, bindLocalFromHit, worldDirToLocal, isFaceLocal, isBellyLocal, zoneOf } from './grid.js';
 
 /* ================= 游戏状态 ================= */
@@ -74,12 +74,15 @@ const model = createModel({ sceneApi, fur, dirt, wetness, modelUrl: './assets/be
 const gaze = createGaze({ state, camera: sceneApi.camera, model });
 const actions = createActions({ state, model, now: () => clock.elapsedTime });
 model.setAnimFinishedHandler(actions.handleAnimFinished);
+initAudio();
 const ui = createUI({
   state, STEP_NAMES,
   getStepProgress: (s) => stepProgress(s),
   isStepDone: (s) => stepGateMet(s),
   isZoneDone: (s, k) => zoneDoneForStep(s, k),
-  onSelectStep: (s) => selectStep(s),
+  onSelectStep: (s) => selectStep(s, true),
+  onToggleAudio: () => toggleMute(),
+  getMuted: () => isMuted(),
   onReset: () => resetWash(),
   onPet: () => enterPetMode(),
 });
@@ -266,7 +269,7 @@ function stepProgress(step = state.step) {
 }
 
 // 玩家主动点击顶部按钮或系统顺滑引导时切换当前工具步骤，绝不清空其他步累计进度
-function selectStep(targetStep) {
+function selectStep(targetStep, fromUser = false) {
   if (state.done || state.mode !== 'wash') return;
   const next = Number(targetStep);
   if (next !== 1 && next !== 2 && next !== 3) return;
@@ -274,6 +277,7 @@ function selectStep(targetStep) {
   state.step = next;
   state.scrubbing = false;
   tools.resetFlow();
+  if (fromUser) playStepSwitch(next);
   if (next === 2) {
     state.wetAvgStart2 = Math.max(state.wet, TOWEL_GATE_AVG + 0.18);
   } else if (next === 3) {

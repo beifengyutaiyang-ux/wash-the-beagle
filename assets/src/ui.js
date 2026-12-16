@@ -1,6 +1,6 @@
-// ui.js —— DOM 界面：三步自由切换工具徽章（各自独立环形进度 + 完成角标）、
-// 主进度条、四面参考进度、完成弹层、抚摸面板、加载层、爱心粒子、分享照片。
-// 只读 state 与注入的进度读数，不写玩法状态；所有点击经回调通知 main。
+// ui.js —— DOM 界面：顶部一体化轻盈 HUD（三步自由切换工具徽章 + 独立环形进度 +
+// 音频开关 + 内嵌清洁度/湿度与四面参考进度）、完成弹层、抚摸浮条、加载层、爱心与分享。
+// 只读 state 与注入的进度读数，不写玩法状态；按钮点击经回调通知 main。
 
 const RING_CIRC = 2 * Math.PI * 28; // 半径 28 的圆环周长 ≈ 175.93
 
@@ -11,12 +11,14 @@ export function createUI({
   isStepDone,
   isZoneDone,
   onSelectStep,
+  onToggleAudio,
+  getMuted,
   onReset,
   onPet,
 }) {
   const $ = (id) => document.getElementById(id);
 
-  // 点击顶部任意工具徽章（冲洗 / 擦干 / 吹干）即可随时切换，不拦截事件冒泡外泄给画布
+  // 点击顶部任意工具徽章（冲洗 / 擦干 / 吹干）即可随时切换，不冒泡外泄给画布
   for (let s = 1; s <= 3; s++) {
     const btn = $('step-' + s);
     if (btn) {
@@ -27,8 +29,24 @@ export function createUI({
     }
   }
 
+  const audioBtn = $('audio-btn');
+  function syncAudioBtn() {
+    if (!audioBtn || !getMuted) return;
+    const m = !!getMuted();
+    audioBtn.classList.toggle('muted', m);
+    audioBtn.setAttribute('aria-pressed', m ? 'true' : 'false');
+    audioBtn.title = m ? '开启音乐与音效' : '静音音乐与音效';
+  }
+  if (audioBtn) {
+    audioBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (onToggleAudio) onToggleAudio();
+      syncAudioBtn();
+    });
+    syncAudioBtn();
+  }
+
   function refreshUI() {
-    let anyUndone = false;
     for (let s = 1; s <= 3; s++) {
       const el = $('step-' + s);
       const ring = $('ring-' + s);
@@ -36,7 +54,6 @@ export function createUI({
       const frac = state.done ? 1 : getStepProgress(s);
       const done = state.done || isStepDone(s);
       const active = !state.done && state.step === s;
-      if (!done) anyUndone = true;
 
       if (el) {
         el.classList.toggle('active', active);
@@ -47,7 +64,7 @@ export function createUI({
         ring.style.strokeDashoffset = (RING_CIRC * (1 - Math.max(0, Math.min(1, frac)))).toFixed(2);
       }
       if (subPct) {
-        subPct.textContent = done ? '已完成' : Math.round(frac * 100) + '%';
+        subPct.textContent = done ? '✓' : Math.round(frac * 100) + '%';
       }
       if (s < 3) {
         const link = $('link-' + s);
@@ -66,18 +83,7 @@ export function createUI({
       ? '全部完成！'
       : STEP_NAMES[curStep] + (curDone ? ' · 已达标' : '');
 
-    const hintEl = $('stepbar-hint');
-    if (hintEl) {
-      if (state.done) {
-        hintEl.textContent = '';
-      } else if (curDone && anyUndone) {
-        hintEl.textContent = '本步已完成，点上方切换其他步骤';
-      } else {
-        hintEl.textContent = '点击上方图标可随时切换';
-      }
-    }
-
-    // 擦干 / 吹干步：四个面的进度只作参考显示——同时满足该面已操作与湿度达标即变绿
+    // 擦干 / 吹干步：四个面进度在顶部卡片底沿紧凑展示
     const zonesEl = $('zones');
     const showZones = !state.done && (curStep === 2 || curStep === 3);
     zonesEl.style.display = showZones ? 'flex' : 'none';
@@ -94,13 +100,13 @@ export function createUI({
     const wpct = Math.round(state.wet * 100);
     $('wet-fill').style.width = wpct + '%';
     $('wet-pct').textContent = state.wet <= 0.05 ? '干爽' : state.wet >= 0.85 ? '湿透' : wpct + '%';
+    syncAudioBtn();
   }
 
   $('again-link').addEventListener('click', onReset);
   $('rewash-btn').addEventListener('click', onReset);
   $('pet-btn').addEventListener('click', onPet);
   $('share-btn').addEventListener('click', async () => {
-    // 分享照片：优先系统分享（带图片文件），不支持就下载这张照片
     const img = document.getElementById('photo-img');
     try {
       const blob = await (await fetch(img.src)).blob();
@@ -140,12 +146,10 @@ export function createUI({
     document.getElementById('done-overlay').classList.remove('show');
     document.getElementById('pet-panel').classList.remove('show');
     document.getElementById('steps').style.display = '';
-    document.getElementById('panel').style.display = '';
   }
   function showPetPanel() {
     document.getElementById('done-overlay').classList.remove('show');
     document.getElementById('steps').style.display = 'none';
-    document.getElementById('panel').style.display = 'none';
     document.getElementById('pet-panel').classList.add('show');
   }
 

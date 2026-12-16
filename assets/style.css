@@ -1,12 +1,13 @@
-/* 洗洗比格犬 UI 样式：温馨午后花园立体质感、多层景深阴影与柔光玻璃层。
-   颜色走 CSS 变量，prefers-color-scheme 自动适配深色模式。 */
+/* 洗洗比格犬 UI 样式：顶部一体化轻盈浮层、立体陶瓷徽章、多层景深投影，
+   彻底释放下方 3D 后花园与小比格视野；prefers-color-scheme 自动适配深色模式。 */
 :root {
   --ink: #2c3e35;
-  --ink-soft: #63786c;
-  --card-top: rgba(255, 253, 247, 0.88);
-  --card-bot: rgba(246, 251, 246, 0.78);
+  --ink-soft: #5f7568;
+  --card-top: rgba(255, 253, 247, 0.86);
+  --card-bot: rgba(245, 250, 246, 0.76);
   --card-line: rgba(255, 255, 255, 0.78);
   --card-outer: rgba(65, 98, 76, 0.14);
+  --divider: rgba(62, 98, 76, 0.12);
   --blue: #2f9be8;
   --blue-deep: #1b74bf;
   --amber: #f0a43b;
@@ -17,16 +18,16 @@
   --green-deep: #249252;
   --coral: #ff7a6b;
   --track: rgba(54, 92, 72, 0.12);
-  --track-inset: inset 0 2px 4px rgba(34, 62, 46, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.65);
+  --track-inset: inset 0 1.5px 3px rgba(34, 62, 46, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.65);
   --bubble-bg: radial-gradient(circle at 32% 24%, #ffffff 0%, #f4f7f2 62%, #e4ece4 100%);
   --bubble-shadow:
-    0 6px 14px rgba(36, 68, 52, 0.14),
+    0 5px 12px rgba(36, 68, 52, 0.14),
     0 2px 4px rgba(36, 68, 52, 0.10),
     inset 0 2px 3px rgba(255, 255, 255, 0.92),
-    inset 0 -3px 5px rgba(52, 86, 66, 0.08);
+    inset 0 -2px 4px rgba(52, 86, 66, 0.08);
   --card-shadow:
-    0 18px 42px -8px rgba(32, 64, 46, 0.22),
-    0 8px 18px -6px rgba(32, 64, 46, 0.14),
+    0 18px 40px -8px rgba(32, 64, 46, 0.22),
+    0 8px 18px -6px rgba(32, 64, 46, 0.13),
     0 1px 2px rgba(32, 64, 46, 0.08),
     inset 0 1.5px 0 rgba(255, 255, 255, 0.90),
     inset 0 -1px 0 rgba(70, 110, 82, 0.10);
@@ -35,17 +36,18 @@
   :root {
     --ink: #edf6f0;
     --ink-soft: #a4bfb0;
-    --card-top: rgba(24, 42, 36, 0.84);
-    --card-bot: rgba(18, 32, 28, 0.78);
+    --card-top: rgba(24, 42, 36, 0.82);
+    --card-bot: rgba(18, 32, 28, 0.76);
     --card-line: rgba(180, 224, 198, 0.22);
     --card-outer: rgba(0, 0, 0, 0.36);
+    --divider: rgba(180, 224, 198, 0.14);
     --track: rgba(185, 226, 200, 0.16);
     --track-inset: inset 0 2px 4px rgba(0, 0, 0, 0.36), inset 0 -1px 0 rgba(255, 255, 255, 0.12);
     --bubble-bg: radial-gradient(circle at 32% 24%, #355246 0%, #243c33 68%, #1c3029 100%);
     --bubble-shadow:
-      0 8px 18px rgba(0, 0, 0, 0.42),
+      0 7px 16px rgba(0, 0, 0, 0.42),
       inset 0 1.5px 2px rgba(255, 255, 255, 0.22),
-      inset 0 -3px 6px rgba(0, 0, 0, 0.35);
+      inset 0 -3px 5px rgba(0, 0, 0, 0.35);
     --card-shadow:
       0 20px 44px -8px rgba(0, 0, 0, 0.56),
       0 8px 18px -6px rgba(0, 0, 0, 0.38),
@@ -72,35 +74,44 @@ body {
   z-index: 4;
   pointer-events: none;
   background:
-    radial-gradient(circle at 86% 8%, rgba(255, 242, 198, 0.24) 0%, rgba(255, 242, 198, 0) 42%),
-    radial-gradient(ellipse 84% 78% at 50% 48%, rgba(0, 0, 0, 0) 62%, rgba(26, 48, 34, 0.16) 100%);
+    radial-gradient(circle at 86% 8%, rgba(255, 242, 198, 0.22) 0%, rgba(255, 242, 198, 0) 42%),
+    radial-gradient(ellipse 84% 78% at 50% 50%, rgba(0, 0, 0, 0) 64%, rgba(26, 48, 34, 0.15) 100%);
 }
 
-/* 立体磨砂浮层卡片：柔和双色暖白渐变 + 多层景深投影 + 顶部高光倒角 */
+/* 立体磨砂浮层卡片：暖白双色微渐变 + 多层景深投影 + 顶部内高光 */
 .card {
   background: linear-gradient(165deg, var(--card-top) 0%, var(--card-bot) 100%);
   border: 1px solid var(--card-line);
   outline: 1px solid var(--card-outer);
-  border-radius: 24px;
+  border-radius: 22px;
   box-shadow: var(--card-shadow);
   backdrop-filter: blur(14px) saturate(1.25);
   -webkit-backdrop-filter: blur(14px) saturate(1.25);
 }
 
-/* ---------- 顶部步骤与自由切换工具栏 ---------- */
+/* ---------- 顶部一体化 HUD（合并原上下两块，极简省空间不挡狗） ---------- */
 #steps {
   position: fixed;
-  top: calc(10px + env(safe-area-inset-top));
+  top: calc(8px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
-  width: min(94vw, 470px);
-  padding: 11px 16px 13px;
+  width: min(94vw, 438px);
+  padding: 8px 13px 9px;
   z-index: 10;
 }
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 #steps .row {
+  flex: 1;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  min-width: 0;
 }
 
 .step {
@@ -108,7 +119,7 @@ body {
   appearance: none;
   background: none;
   border: none;
-  padding: 2px 4px;
+  padding: 1px 2px;
   margin: 0;
   font: inherit;
   color: inherit;
@@ -118,21 +129,22 @@ body {
   gap: 3px;
   min-width: 0;
   cursor: pointer;
-  border-radius: 16px;
+  border-radius: 14px;
   transition: transform .22s cubic-bezier(.22, 1.35, .36, 1);
 }
 .step:hover { transform: translateY(-2px); }
 .step:active { transform: translateY(1px) scale(0.96); }
-.step:focus-visible {
+.step:focus-visible,
+#audio-btn:focus-visible {
   outline: 2.5px solid var(--blue);
   outline-offset: 2px;
 }
 
-/* 徽章容器：外圈 SVG 独立进度环 + 内层立体陶瓷浮雕圆钮 + 完成角标 */
+/* 徽章容器：更紧凑的 48px 进度环 + 38px 立体陶瓷圆钮 */
 .bubble-wrap {
   position: relative;
-  width: 58px;
-  height: 58px;
+  width: 48px;
+  height: 48px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -140,20 +152,20 @@ body {
 .ring-svg {
   position: absolute;
   inset: 0;
-  width: 58px;
-  height: 58px;
+  width: 48px;
+  height: 48px;
   transform: rotate(-90deg);
   pointer-events: none;
 }
 .ring-track {
   fill: none;
   stroke: var(--track);
-  stroke-width: 3.4;
+  stroke-width: 3.6;
 }
 .ring-fill {
   fill: none;
   stroke: var(--blue);
-  stroke-width: 3.8;
+  stroke-width: 4;
   stroke-linecap: round;
   stroke-dasharray: 175.93;
   stroke-dashoffset: 175.93;
@@ -166,8 +178,8 @@ body {
 
 .step .bubble {
   position: relative;
-  width: 46px;
-  height: 46px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -179,93 +191,81 @@ body {
 .step .bubble::after {
   content: "";
   position: absolute;
-  inset: 3px 6px auto 6px;
-  height: 16px;
+  inset: 2.5px 5px auto 5px;
+  height: 13px;
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0));
   pointer-events: none;
 }
 .step .art-icon {
-  width: 30px;
-  height: 30px;
+  width: 25px;
+  height: 25px;
   position: relative;
   z-index: 1;
   transition: transform .26s cubic-bezier(.22, 1.4, .36, 1);
 }
 
-/* 当前选中步骤：柔和色彩光晕 + 上浮景深 */
-.step.active .bubble {
-  transform: translateY(-2px) scale(1.08);
-}
+.step.active .bubble { transform: translateY(-1.5px) scale(1.08); }
 #step-1.active .bubble {
   background: radial-gradient(circle at 30% 22%, #ffffff 0%, #ddf4ff 55%, #b5e4ff 100%);
-  box-shadow:
-    0 10px 22px -4px rgba(47, 155, 232, 0.48),
-    0 3px 8px rgba(47, 155, 232, 0.25),
-    inset 0 2px 3px rgba(255, 255, 255, 0.95);
+  box-shadow: 0 8px 18px -4px rgba(47, 155, 232, 0.48), 0 2px 6px rgba(47, 155, 232, 0.25), inset 0 2px 3px rgba(255, 255, 255, 0.95);
 }
 #step-2.active .bubble {
   background: radial-gradient(circle at 30% 22%, #ffffff 0%, #fff4d6 55%, #ffe09e 100%);
-  box-shadow:
-    0 10px 22px -4px rgba(240, 164, 59, 0.48),
-    0 3px 8px rgba(214, 126, 28, 0.24),
-    inset 0 2px 3px rgba(255, 255, 255, 0.95);
+  box-shadow: 0 8px 18px -4px rgba(240, 164, 59, 0.48), 0 2px 6px rgba(214, 126, 28, 0.24), inset 0 2px 3px rgba(255, 255, 255, 0.95);
 }
 #step-3.active .bubble {
   background: radial-gradient(circle at 30% 22%, #ffffff 0%, #ffe4ec 55%, #ffc2d4 100%);
-  box-shadow:
-    0 10px 22px -4px rgba(243, 115, 147, 0.48),
-    0 3px 8px rgba(217, 74, 111, 0.24),
-    inset 0 2px 3px rgba(255, 255, 255, 0.95);
+  box-shadow: 0 8px 18px -4px rgba(243, 115, 147, 0.48), 0 2px 6px rgba(217, 74, 111, 0.24), inset 0 2px 3px rgba(255, 255, 255, 0.95);
 }
 .step.active .art-icon { transform: scale(1.06); }
 
-/* 单个步骤完成后右上角浮雕绿勾角标（仍允许随时点击切回） */
 .done-badge {
   position: absolute;
-  top: 0;
-  right: 0;
-  width: 20px;
-  height: 20px;
+  top: -1px;
+  right: -1px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   background: linear-gradient(145deg, #5be08f 0%, var(--green) 60%, var(--green-deep) 100%);
   color: #fff;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid #fff;
-  box-shadow: 0 4px 10px rgba(36, 146, 82, 0.42);
+  border: 1.8px solid #fff;
+  box-shadow: 0 3px 8px rgba(36, 146, 82, 0.42);
   transform: scale(0);
   opacity: 0;
   transition: transform .32s cubic-bezier(.2, 1.6, .4, 1), opacity .22s ease;
   pointer-events: none;
 }
-.step.done .done-badge {
-  transform: scale(1);
-  opacity: 1;
-}
+.step.done .done-badge { transform: scale(1); opacity: 1; }
 
+.step-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  line-height: 1.2;
+}
 .step .name {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 800;
   color: var(--ink-soft);
   white-space: nowrap;
-  letter-spacing: 0.02em;
   transition: color .25s ease;
 }
 .step.active .name,
 .step.done .name { color: var(--ink); }
 
 .step .sub-pct {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   color: var(--ink-soft);
   background: rgba(54, 92, 72, 0.08);
-  padding: 1px 7px;
+  padding: 1px 5px;
   border-radius: 999px;
-  line-height: 1.45;
   transition: background .25s, color .25s;
 }
 #step-1.active .sub-pct { background: rgba(47, 155, 232, 0.16); color: var(--blue-deep); }
@@ -280,48 +280,71 @@ body {
 }
 
 .link {
-  flex: 0 0 22px;
-  height: 4px;
+  flex: 0 0 14px;
+  height: 3.5px;
   border-radius: 999px;
   background: var(--track);
   box-shadow: var(--track-inset);
-  margin-top: 29px;
-  transition: background .35s ease, box-shadow .35s ease;
+  margin-top: 23px;
+  transition: background .35s ease;
 }
 .link.done {
   background: linear-gradient(90deg, #62dc92, var(--green));
-  box-shadow: 0 1px 6px rgba(56, 184, 109, 0.38);
+  box-shadow: 0 1px 5px rgba(56, 184, 109, 0.35);
 }
 
-/* 当前步骤立体进度条 */
-#stepbar-wrap { margin-top: 9px; }
+/* 顶部音乐与音效开关按钮 */
+#audio-btn {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--card-line);
+  background: var(--bubble-bg);
+  color: var(--ink);
+  box-shadow: var(--bubble-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: 2px;
+  align-self: flex-start;
+  margin-top: 6px;
+  transition: transform .18s ease, color .22s ease, opacity .22s ease;
+}
+#audio-btn:hover { transform: translateY(-1px) scale(1.04); }
+#audio-btn:active { transform: scale(0.94); }
+#audio-btn svg { width: 17px; height: 17px; }
+#audio-btn .ico-sound-off { display: none; }
+#audio-btn.muted { color: var(--ink-soft); opacity: 0.78; }
+#audio-btn.muted .ico-sound-on { display: none; }
+#audio-btn.muted .ico-sound-off { display: block; }
+
+/* 当前步骤进度条（简洁紧凑） */
+#stepbar-wrap { margin-top: 7px; }
 .bar-label {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--ink-soft);
-  margin-bottom: 5px;
+  margin-bottom: 3px;
 }
-.bar-label b { color: var(--ink); font-size: 13px; }
-.bar-meta { display: inline-flex; align-items: baseline; gap: 8px; }
-#stepbar-hint {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-soft);
-  opacity: 0.85;
-}
+.bar-label b { color: var(--ink); font-size: 12px; }
+.bar-label.compact { font-size: 11px; margin-bottom: 2.5px; }
+.bar-label.compact b { font-size: 11.5px; }
 
 .bar {
   position: relative;
-  height: 11px;
+  height: 9px;
   border-radius: 999px;
   background: var(--track);
   box-shadow: var(--track-inset);
   overflow: hidden;
   padding: 1.5px;
 }
+.bar.slim { height: 7px; padding: 1px; }
 .bar > i {
   position: relative;
   display: block;
@@ -329,13 +352,13 @@ body {
   width: 0%;
   border-radius: 999px;
   transition: width .28s cubic-bezier(.22, 1, .36, 1), background .3s ease;
-  box-shadow: 0 1px 4px rgba(24, 62, 48, 0.25);
+  box-shadow: 0 1px 3px rgba(24, 62, 48, 0.22);
 }
 .bar > i::after {
   content: "";
   position: absolute;
   inset: 1px 4px auto 4px;
-  height: 3.5px;
+  height: 2.5px;
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0));
   pointer-events: none;
@@ -346,44 +369,41 @@ body {
 #stepbar-fill[data-theme="3"] { background: linear-gradient(90deg, #ffacc2, var(--rose), var(--rose-deep)); }
 #stepbar-fill[data-theme="done"] { background: linear-gradient(90deg, #7be6a4, var(--green), var(--green-deep)); }
 
-/* ---------- 底部面板 ---------- */
+/* 收拢至顶部卡片内的清洁度 / 湿度 + 四面状态条 */
 #panel {
-  position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(10px + env(safe-area-inset-bottom));
-  width: min(94vw, 470px);
-  padding: 12px 16px 10px;
-  z-index: 10;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--divider);
 }
-.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; }
+.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+#clean-fill { background: linear-gradient(90deg, #7be8a5, var(--green), var(--green-deep)); }
+#wet-fill { background: linear-gradient(90deg, #86d4ff, var(--blue), var(--blue-deep)); }
 
-/* 擦干 / 吹干四面覆盖微胶囊 */
 #zones {
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
-  margin: 0 0 10px;
+  gap: 5px;
+  margin-top: 6px;
   justify-content: center;
 }
 .zone-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12px;
+  gap: 4px;
+  font-size: 11px;
   font-weight: 700;
-  padding: 4px 12px;
+  padding: 2.5px 9px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.62);
   color: var(--ink-soft);
   border: 1px solid rgba(54, 92, 72, 0.12);
-  box-shadow: 0 2px 6px rgba(32, 64, 46, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  box-shadow: 0 1px 4px rgba(32, 64, 46, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
   transition: background .28s, color .28s, transform .22s, box-shadow .28s;
 }
 .zone-chip > i {
   display: inline-block;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: rgba(99, 120, 108, 0.42);
   transition: background .28s, box-shadow .28s;
@@ -392,22 +412,29 @@ body {
   background: linear-gradient(145deg, #52d987 0%, var(--green) 65%, var(--green-deep) 100%);
   color: #fff;
   border-color: rgba(255, 255, 255, 0.45);
-  box-shadow: 0 5px 12px rgba(40, 152, 86, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: 0 3px 9px rgba(40, 152, 86, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   transform: translateY(-1px);
 }
-.zone-chip.done > i {
-  background: #ffffff;
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
-}
+.zone-chip.done > i { background: #ffffff; box-shadow: 0 0 5px rgba(255, 255, 255, 0.9); }
 @media (prefers-color-scheme: dark) {
   .zone-chip { background: rgba(34, 56, 48, 0.72); border-color: rgba(180, 224, 198, 0.16); box-shadow: none; }
 }
 
-#clean-fill { background: linear-gradient(90deg, #7be8a5, var(--green), var(--green-deep)); }
-#wet-fill { background: linear-gradient(90deg, #86d4ff, var(--blue), var(--blue-deep)); }
-
-#credit { margin-top: 9px; font-size: 11px; color: var(--ink-soft); text-align: center; line-height: 1.5; opacity: 0.85; }
-#credit a { color: inherit; text-decoration: underline; text-underline-offset: 2px; padding: 2px 0; }
+/* 底部极轻角标（不加卡片背景，完全不遮挡画面） */
+#credit {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(5px + env(safe-area-inset-bottom));
+  z-index: 6;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 4px rgba(24, 52, 32, 0.55);
+  white-space: nowrap;
+  pointer-events: none;
+  letter-spacing: 0.02em;
+}
 
 /* ---------- 完成弹层：浅景深背景虚化 + 立体胶带宝丽来快照 ---------- */
 #done-overlay {
@@ -441,7 +468,6 @@ body {
   animation: pop .52s cubic-bezier(.2, 1.55, .4, 1);
   text-align: center;
 }
-/* 宝丽来顶部半透明和纸胶带装饰 */
 #photo-card::before {
   content: "";
   position: absolute;
@@ -527,32 +553,36 @@ body {
   padding: 6px 10px;
 }
 
-/* ---------- 抚摸模式面板 ---------- */
+/* ---------- 抚摸模式顶部单行轻浮条（同样放顶部，不挡下方小狗） ---------- */
 #pet-panel {
   position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(10px + env(safe-area-inset-bottom));
-  width: min(94vw, 470px);
-  padding: 13px 16px;
+  width: min(94vw, 438px);
+  padding: 9px 14px;
   z-index: 10;
   display: none;
-  text-align: center;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 999px;
 }
-#pet-panel.show { display: block; }
-#pet-panel p { margin: 0 0 10px; font-size: 15px; font-weight: 800; line-height: 1.4; }
+#pet-panel.show { display: flex; }
+#pet-panel .pet-text { font-size: 13.5px; font-weight: 800; line-height: 1.3; }
 #rewash-btn {
+  flex: 0 0 auto;
   font: inherit;
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 800;
   color: #fff;
   background: linear-gradient(160deg, #ff9687 0%, var(--coral) 58%, #e3584b 100%);
   border: 1px solid rgba(255, 255, 255, 0.38);
   border-radius: 999px;
-  padding: 10px 28px;
-  min-height: 44px;
+  padding: 8px 18px;
+  min-height: 36px;
   cursor: pointer;
-  box-shadow: 0 10px 22px -4px rgba(227, 88, 75, .48), inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: 0 6px 16px -3px rgba(227, 88, 75, .45), inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
   transition: transform .16s ease;
 }
 #rewash-btn:hover { transform: translateY(-1px); }
@@ -618,10 +648,14 @@ body {
 #loading .t2 { font-size: 14px; color: #5b7266; }
 
 @media (max-width: 390px) {
-  #stepbar-hint { display: none; }
-  .bubble-wrap, .ring-svg { width: 52px; height: 52px; }
-  .step .bubble { width: 42px; height: 42px; }
-  .step .art-icon { width: 27px; height: 27px; }
+  .bubble-wrap, .ring-svg { width: 44px; height: 44px; }
+  .step .bubble { width: 35px; height: 35px; }
+  .step .art-icon { width: 22px; height: 22px; }
+  .step-meta { gap: 2px; }
+  .step .name { font-size: 11.5px; }
+  .step .sub-pct { font-size: 10px; padding: 0.5px 4px; }
+  .link { flex: 0 0 8px; margin-top: 21px; }
+  #audio-btn { flex: 0 0 32px; width: 32px; height: 32px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
