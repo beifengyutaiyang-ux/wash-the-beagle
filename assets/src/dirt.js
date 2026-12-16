@@ -47,21 +47,28 @@ export function createDirt() {
         const iy = ((idx / R) | 0) % R;
         const iz = (idx / R2) | 0;
         const pz = dirtMinV.z + (iz + 0.5) / R * dirtSizeV.z;
-        const faceClean = 1 - smoothstep(HEAD_Z0, HEAD_Z1, pz) * 0.96;
         const py = dirtMinV.y + (iy + 0.5) / R * dirtSizeV.y;
         const ny = (py - dirtMinV.y) / dirtSizeV.y;
-        const lowBoost = 1 - smoothstep(0.06, 0.45, ny);
         const px = dirtMinV.x + (ix + 0.5) / R * dirtSizeV.x;
+        // 仅保留眼周与鼻尖干净，让白胸口、额头、两颊和大耳朵都能清晰看到深灰脏污
+        const dEyeL = Math.hypot(px + 0.1286, py - 0.6271, pz - 0.6860);
+        const dEyeR = Math.hypot(px - 0.1200, py - 0.6279, pz - 0.6854);
+        const eyeKeep = smoothstep(0.095, 0.165, Math.min(dEyeL, dEyeR));
+        const noseKeep = 1 - smoothstep(0.78, 0.87, pz) * 0.92;
+        const faceMask = eyeKeep * noseKeep;
+        const lowBoost = 1 - smoothstep(0.06, 0.48, ny);
+        // 胸前与头顶白色毛区略增脏污层次，确保一开始就能一眼看出脏脏的小比格
+        const chestWhiteBoost = (pz > 0.18 && pz < 0.60 && py < 0.34) ? 0.22 : 0;
         const nLarge = fbm(px * 3.1 + seed, py * 3.1 + seed * 0.7, pz * 3.1 - seed);
         const nMid = fbm(px * 7.2 - seed, py * 7.2, pz * 7.2 + seed);
         const nFine = fbm(px * 13.5 + seed * 1.7, py * 13.5, pz * 13.5 - seed * 0.5);
         const nSpeck = vnoise(px * 22.0 - seed, py * 22.0 + seed, pz * 22.0);
-        let d = smoothstep(0.36, 0.52, nLarge) * 1.0;
-        d = Math.max(d, smoothstep(0.42, 0.58, nMid) * 0.92);
-        d = Math.max(d, smoothstep(0.50, 0.66, nFine) * 0.85);
-        d = Math.max(d, smoothstep(0.68, 0.82, nSpeck) * 0.75);
-        d = Math.min(1.0, d + lowBoost * smoothstep(0.44, 0.60, nMid) * 0.45 + lowBoost * smoothstep(0.55, 0.70, nFine) * 0.3);
-        d *= faceClean;
+        let d = smoothstep(0.32, 0.49, nLarge) * 1.0;
+        d = Math.max(d, smoothstep(0.38, 0.55, nMid) * 0.95);
+        d = Math.max(d, smoothstep(0.46, 0.63, nFine) * 0.88);
+        d = Math.max(d, smoothstep(0.64, 0.79, nSpeck) * 0.78);
+        d = Math.min(1.0, d + lowBoost * smoothstep(0.40, 0.58, nMid) * 0.46 + lowBoost * smoothstep(0.52, 0.68, nFine) * 0.32 + chestWhiteBoost * smoothstep(0.34, 0.54, nMid));
+        d *= faceMask;
         grid.dataF[idx] = d;
         grid.dataB[idx] = byteOf(d);
       }

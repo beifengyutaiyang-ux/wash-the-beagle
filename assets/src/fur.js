@@ -23,7 +23,8 @@ export const FUR_LEN_WET = 0.028; // 全湿毛长，湿了贴伏变短
 export function createFur({ eyeCenters}) {
   const sharedUniforms = {
     uWet: { value: 0 },
-    uDirtColor: { value: new THREE.Color(0x452a13) },
+    // 深灰偏泥灰：在胸前和头部白毛上清晰醒目，与湿透后的清爽浅灰拉开鲜明层次
+    uDirtColor: { value: new THREE.Color(0x2e2f33) },
     uDirt3D: { value: null },
     uWet3D: { value: null },
     uDirtMin: { value: new THREE.Vector3() },
@@ -131,18 +132,19 @@ export function createFur({ eyeCenters}) {
         .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nuniform float uWet;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;')
         .replace('#include <map_fragment>', `#include <map_fragment>
           {
+            // 脏污直接按 3D 网格采样（dirt.js 已保留眼周与鼻尖干净），胸前与头部白毛上的深灰泥斑清晰可见
             float dirtA = texture2D( uDirt3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            dirtA *= 1.0 - smoothstep( uHeadZ.x, uHeadZ.y, vLocalPos.z ) * 0.96;
-            dirtA = pow( dirtA, 0.75 ); // 抬升中间值，泥斑边缘也看得清
-            diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.92 );
-            // 湿度按块采样：湿的地方才变深，毛巾擦过 / 吹风吹过的地方会一块块变浅
+            dirtA = pow( dirtA, 0.68 );
+            diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.94 );
+            // 湿透态改柔和的清爽浅灰水润感（不再发黑），擦干/吹干后平滑恢复雪白蓬松
             float wetA = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            diffuseColor.rgb *= mix( 1.0, 0.52, wetA );
+            diffuseColor.rgb *= mix( 1.0, 0.76, wetA );
+            diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.95, 0.97, 1.0 ), wetA * 0.45 );
           }`)
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
           {
             float wetR = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            roughnessFactor = mix( roughnessFactor, 0.3, wetR * 0.75 );
+            roughnessFactor = mix( roughnessFactor, 0.42, wetR * 0.65 );
           }`);
     };
   }
@@ -206,11 +208,11 @@ export function createFur({ eyeCenters}) {
         .replace('#include <common>', '#include <common>\nvarying vec3 vLocalPos;\nvarying vec2 vShellUv;\nuniform float uShellT;\nuniform float uWet;\nuniform highp sampler2D uFurMap;\nuniform highp sampler2D uNoiseMap;\nuniform vec3 uDirtColor;\nuniform highp sampler3D uDirt3D;\nuniform highp sampler3D uWet3D;\nuniform vec3 uDirtMin;\nuniform vec3 uDirtInvSize;\nuniform vec2 uHeadZ;\nuniform vec3 uEyeA;\nuniform vec3 uEyeB;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           {
-            // 边缘绒光（fresnel rim）：轮廓处毛尖透光，强度随壳层升高、随局部湿度降低
+            // 边缘绒光（fresnel rim）：轮廓处毛尖透光，湿透时仍留柔和亮边避免剪影发黑
             float wetRim = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
             vec3 rimViewDir = normalize( vViewPosition );
             float rimFres = pow( 1.0 - abs( dot( normalize( normal ), rimViewDir ) ), 3.0 );
-            float rimAmt = rimFres * mix( 0.06, 0.5, uShellT ) * ( 1.0 - wetRim * 0.8 );
+            float rimAmt = rimFres * mix( 0.06, 0.5, uShellT ) * ( 1.0 - wetRim * 0.45 );
             totalEmissiveRadiance += diffuseColor.rgb * rimAmt;
           }`)
         .replace('#include <map_fragment>', `
@@ -224,13 +226,13 @@ export function createFur({ eyeCenters}) {
             float strand = texture2D( uNoiseMap, vShellUv * 4.0 ).r;
             if ( strand < mix( 0.28, 0.80, uShellT ) ) discard;
             float dirtA = texture2D( uDirt3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            dirtA *= 1.0 - smoothstep( uHeadZ.x, uHeadZ.y, vLocalPos.z ) * 0.96;
-            dirtA = pow( dirtA, 0.75 );
-            diffuseColor.rgb = furCol * mix( 0.85, 1.08, uShellT );
-            diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.9 );
-            // 湿度按块采样：湿毛一块块深色，擦 / 吹过的地方一块块变浅，和污渍清除同一个看法
+            dirtA = pow( dirtA, 0.68 );
+            diffuseColor.rgb = furCol * mix( 0.86, 1.08, uShellT );
+            diffuseColor.rgb = mix( diffuseColor.rgb, uDirtColor, dirtA * 0.92 );
+            // 湿透态改柔和浅灰，擦干半白，吹干后恢复干净雪白
             float wetA = texture2D( uWet3D, ( vLocalPos - uDirtMin ) * uDirtInvSize ).r;
-            diffuseColor.rgb *= mix( 1.0, 0.55, wetA );
+            diffuseColor.rgb *= mix( 1.0, 0.78, wetA );
+            diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * vec3( 0.95, 0.97, 1.0 ), wetA * 0.42 );
           }`);
     };
   }

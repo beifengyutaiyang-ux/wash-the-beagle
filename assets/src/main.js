@@ -24,6 +24,7 @@ import { createTools } from './tools.js';
 import { createModel, EYES, EYE_R, EYE_SINK } from './model.js';
 import { createGaze } from './gaze.js';
 import { createActions } from './actions.js';
+import { createDynamics } from './dynamics.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
 import { playBark, playStepSwitch, initAudio, toggleMute, isMuted } from './audio.js';
@@ -73,6 +74,7 @@ const tools = createTools(sceneApi.scene, sceneApi.PLATFORM_TOP);
 const model = createModel({ sceneApi, fur, dirt, wetness, modelUrl: './assets/beagle.glb' });
 const gaze = createGaze({ state, camera: sceneApi.camera, model });
 const actions = createActions({ state, model, now: () => clock.elapsedTime });
+const dynamics = createDynamics({ state, model });
 model.setAnimFinishedHandler(actions.handleAnimFinished);
 initAudio();
 const ui = createUI({
@@ -104,16 +106,31 @@ window.addEventListener('resize', () => sceneApi.resize());
 /* ================= 命中业务：抚摸 / 洗澡 ================= */
 // 抚摸模式的一次触摸：没有工具，只有手——毛发顺拖动方向倒，
 // 脸和肚子的反应和洗澡时完全一致
+function handleFaceTouch(nowT) {
+  if (gaze.reactFace(nowT)) {
+    dynamics.triggerHappyTail(nowT);
+  } else {
+    dynamics.sustainHappyTail(nowT);
+  }
+}
+
+function handleBellyTouch(nowT) {
+  actions.reactBelly(nowT);
+  if (state.lying || state.gettingUp) dynamics.cancelHappyTail();
+}
+
 function applyPet(hit, lastLocal) {
   const local = bindLocalFromHit(hit, model.dogMesh);
   const now = clock.elapsedTime;
-  if (isFaceLocal(local)) gaze.reactFace(now);
-  else if (isBellyLocal(local)) actions.reactBelly(now);
+  if (isFaceLocal(local)) handleFaceTouch(now);
+  else if (isBellyLocal(local)) handleBellyTouch(now);
+  let dirLocal = null;
   fur.setToolForce(local, null);
   if (lastLocal) {
     const d = local.distanceTo(lastLocal);
     if (d > 0.004) {
-      fur.setToolForce(null, local.clone().sub(lastLocal).normalize());
+      dirLocal = local.clone().sub(lastLocal).normalize();
+      fur.setToolForce(null, dirLocal);
       state.scrub[0] += d;
       // 摸得开心：偶尔飘一颗小爱心粒子
       if (Math.random() < 0.3) {
@@ -124,6 +141,7 @@ function applyPet(hit, lastLocal) {
       }
     }
   }
+  dynamics.applyToolImpulse({ now, local, pushDirLocal: dirLocal, step: 0, mode: state.mode });
   return local;
 }
 
@@ -131,8 +149,8 @@ function applyScrub(hit, lastLocal) {
   const local = bindLocalFromHit(hit, model.dogMesh);
   // 碰脸 / 碰肚子的反应在三个步骤里都生效（洗澡和抚摸一致）
   const nowT = clock.elapsedTime;
-  if (isFaceLocal(local)) gaze.reactFace(nowT);
-  else if (isBellyLocal(local)) actions.reactBelly(nowT);
+  if (isFaceLocal(local)) handleFaceTouch(nowT);
+  else if (isBellyLocal(local)) handleBellyTouch(nowT);
   let moved = 0;
   if (lastLocal) moved = local.distanceTo(lastLocal);
   // 沿拖动轨迹补点，保证擦除连续
@@ -181,6 +199,7 @@ function applyScrub(hit, lastLocal) {
   const pushDirLocal = push.pushDirLocal
   || (push.pushDirWorld ? worldDirToLocal(push.pushDirWorld, model.dogMesh) : null);
   fur.setToolForce(local, pushDirLocal);
+  dynamics.applyToolImpulse({ now: nowT, local, pushDirLocal, step: state.step, mode: state.mode });
   state.scrub[state.step] += moved;
   // 擦干 / 吹干按面累计：这一下擦到 / 吹到哪个面，就记到哪个面头上
   if ((state.step === 2 || state.step === 3) && moved > 0) {
@@ -366,6 +385,7 @@ function resetWash() {
   gaze.eyeCtl.faceLiftStart = -1;
   gaze.eyeCtl.barkStart = -1;
   actions.resetPose();
+  dynamics.reset();
   state.wetAvgStart2 = 1; state.wetAvgStart3 = 0.62;
   state.scrub = [0, 0, 0, 0];
   state.zoneScrub = { 2: { front: 0, right: 0, back: 0, left: 0 }, 3: { front: 0, right: 0, back: 0, left: 0 } };
@@ -383,6 +403,7 @@ function enterPetMode() {
   gaze.eyeCtl.happyClose = false;
   gaze.eyeCtl.barkStart = -1;
   actions.resetPose();
+  dynamics.reset();
   if (model.animActions.SideLie) { model.animActions.SideLie.timeScale = 1; model.animActions.SideLie.paused = false; }
   model.playAnim('Idle', 0.35);
   ui.showPetPanel();
@@ -404,6 +425,19 @@ function animate() {
   input.processPending();
   // 4. 眨眼 + 目光与张嘴下颌角叠加（绝对量，快照在 gaze 内部）
   gaze.update({ now: t, dt, headLead: actions.headLead(t) });
+  // 4.2 若玩家按住水柱/吹风机停在耳朵上不动，仍持续向耳朵输送水流/气流物理激励
+  const holdingActive = (state.scrubbing && !state.done && state.mode === 'wash') || state.petting;
+  if (holdingActive) {
+    dynamics.applyToolImpulse({
+      now: t,
+      local: fur.sharedUniforms.uHitLocal.value,
+      pushDirLocal: fur.sharedUniforms.uPushDir.value,
+      step: state.step,
+      mode: state.mode,
+    });
+  }
+  // 4.3 大耳朵物理反馈 + 尾巴常态微垂慢摇/碰脸开心上扬/躺下切回常规态（快照在 dynamics 内部）
+  dynamics.update({ now: t, dt, poseBlend: actions.poseBlend, lookYaw: gaze.eyeCtl.lookYaw });
   // 4.5 第 3 步（吹干）自然风干：仅当小狗身上有水分时缓慢自然蒸发
   if (state.mode === 'wash' && !state.done && state.step === 3 && state.wet > 0.005) {
     airDryAcc += dt;
@@ -454,7 +488,8 @@ function animate() {
   const t0 = performance.now();
   sceneApi.renderer.render(sceneApi.scene, sceneApi.camera);
   sceneApi.adaptQuality(performance.now() - t0, model.shellMeshes);
-  // 10. 逆序还原 Neck/Head/Jaw 与四肢/脊椎的纯动画姿态，绝不留在骨骼上逐帧累积
+  // 10. 严格逆序还原 dynamics -> gaze -> actions 的纯动画姿态，绝不留在骨骼上逐帧累积
+  dynamics.restorePose();
   gaze.restorePose();
   actions.restorePose();
 }
@@ -466,8 +501,10 @@ window.__beagle = {
   getCleanliness: () => state.cleanliness,
   playAnim: (name, fade) => model.playAnim(name, fade),
   playBark: (count = 1) => { playBark(count); gaze.triggerBark(clock.elapsedTime, count, 0.44); },
-  reactFace: () => gaze.reactFace(clock.elapsedTime),
-  reactBelly: () => actions.reactBelly(clock.elapsedTime),
+  reactFace: () => handleFaceTouch(clock.elapsedTime),
+  reactBelly: () => handleBellyTouch(clock.elapsedTime),
+  get tailHappyAmt() { return dynamics.happyAmt; },
+  get earState() { return dynamics.earState; },
   get blinkAmt() { return gaze.eyeCtl.amt; },
   get lookYaw() { return gaze.eyeCtl.lookYaw; },
   completeGame,

@@ -119,7 +119,7 @@ export function createGaze({ state, camera, model}) {
     eyeCtl.barkPeak = peak;
   }
   function reactFace(now) {
-    if (now - lastFaceReactAt < 0.9) return;
+    if (now - lastFaceReactAt < 0.9) return false;
     lastFaceReactAt = now;
     playBark(1);
     // 碰脸轻张嘴回应一下（露出小舌头尖，幅度比庆祝连叫柔和）
@@ -128,6 +128,7 @@ export function createGaze({ state, camera, model}) {
     eyeCtl.faceCloseUntil = now + (lyingNow ? 0.85 : 0.55);
     eyeCtl.faceBobStart = now;
     if (state.lying) eyeCtl.faceLiftStart = now;
+    return true;
   }
 
   // 计算本帧期望的下颌总张嘴弧度（0=闭嘴 ~ 0.48=大张嘴汪汪）：
