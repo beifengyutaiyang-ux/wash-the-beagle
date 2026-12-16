@@ -1,32 +1,93 @@
-// ui.js —— DOM 界面：步骤指示、进度条、四面参考进度、完成弹层、
-// 抚摸面板、加载层、爱心粒子（DOM 版）、分享照片。
-// 只读 state 与注入的进度读数，不写玩法状态；按钮经回调通知 main。
-import { ZONE_WET_DONE} from './wetness.js';
+// ui.js —— DOM 界面：三步自由切换工具徽章（各自独立环形进度 + 完成角标）、
+// 主进度条、四面参考进度、完成弹层、抚摸面板、加载层、爱心粒子、分享照片。
+// 只读 state 与注入的进度读数，不写玩法状态；所有点击经回调通知 main。
 
-export function createUI({ state, STEP_NAMES, getStepProgress, getZoneWetAvg, onReset, onPet}) {
+const RING_CIRC = 2 * Math.PI * 28; // 半径 28 的圆环周长 ≈ 175.93
+
+export function createUI({
+  state,
+  STEP_NAMES,
+  getStepProgress,
+  isStepDone,
+  isZoneDone,
+  onSelectStep,
+  onReset,
+  onPet,
+}) {
   const $ = (id) => document.getElementById(id);
+
+  // 点击顶部任意工具徽章（冲洗 / 擦干 / 吹干）即可随时切换，不拦截事件冒泡外泄给画布
+  for (let s = 1; s <= 3; s++) {
+    const btn = $('step-' + s);
+    if (btn) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (onSelectStep) onSelectStep(s);
+      });
+    }
+  }
+
   function refreshUI() {
+    let anyUndone = false;
     for (let s = 1; s <= 3; s++) {
       const el = $('step-' + s);
-      el.classList.toggle('active', !state.done && state.step === s);
-      el.classList.toggle('done', state.done || state.step > s);
-      if (s < 3) $('link-' + s).classList.toggle('done', state.done || state.step > s);
+      const ring = $('ring-' + s);
+      const subPct = $('sub-pct-' + s);
+      const frac = state.done ? 1 : getStepProgress(s);
+      const done = state.done || isStepDone(s);
+      const active = !state.done && state.step === s;
+      if (!done) anyUndone = true;
+
+      if (el) {
+        el.classList.toggle('active', active);
+        el.classList.toggle('done', done);
+        el.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      if (ring) {
+        ring.style.strokeDashoffset = (RING_CIRC * (1 - Math.max(0, Math.min(1, frac)))).toFixed(2);
+      }
+      if (subPct) {
+        subPct.textContent = done ? '已完成' : Math.round(frac * 100) + '%';
+      }
+      if (s < 3) {
+        const link = $('link-' + s);
+        if (link) link.classList.toggle('done', done);
+      }
     }
-    const pct = state.done? 100: Math.round(getStepProgress() * 100);
-    $('stepbar-fill').style.width = pct + '%';
+
+    const curStep = state.step;
+    const curDone = state.done || isStepDone(curStep);
+    const pct = state.done ? 100 : Math.round(getStepProgress(curStep) * 100);
+    const fill = $('stepbar-fill');
+    fill.style.width = pct + '%';
+    fill.setAttribute('data-theme', state.done ? 'done' : String(curStep));
     $('stepbar-pct').textContent = pct + '%';
-    $('stepbar-name').textContent = state.done ? '全部完成！' : STEP_NAMES[state.step];
-    // 擦干 / 吹干步：四个面的进度只作参考显示——哪个面干了哪个面变绿，
-    // 不再配文字说明、不催操作
+    $('stepbar-name').textContent = state.done
+      ? '全部完成！'
+      : STEP_NAMES[curStep] + (curDone ? ' · 已达标' : '');
+
+    const hintEl = $('stepbar-hint');
+    if (hintEl) {
+      if (state.done) {
+        hintEl.textContent = '';
+      } else if (curDone && anyUndone) {
+        hintEl.textContent = '本步已完成，点上方切换其他步骤';
+      } else {
+        hintEl.textContent = '点击上方图标可随时切换';
+      }
+    }
+
+    // 擦干 / 吹干步：四个面的进度只作参考显示——同时满足该面已操作与湿度达标即变绿
     const zonesEl = $('zones');
-    const showZones = !state.done && (state.step === 2 || state.step === 3);
+    const showZones = !state.done && (curStep === 2 || curStep === 3);
     zonesEl.style.display = showZones ? 'flex' : 'none';
     if (showZones) {
       document.querySelectorAll('.zone-chip').forEach((chip) => {
         const k = chip.getAttribute('data-zone');
-        chip.classList.toggle('done', getZoneWetAvg()[k] <= ZONE_WET_DONE[state.step]);
+        chip.classList.toggle('done', isZoneDone(curStep, k));
       });
     }
+
     const cpct = Math.round(state.cleanliness * 100);
     $('clean-fill').style.width = cpct + '%';
     $('clean-pct').textContent = cpct + '%';
@@ -34,6 +95,7 @@ export function createUI({ state, STEP_NAMES, getStepProgress, getZoneWetAvg, on
     $('wet-fill').style.width = wpct + '%';
     $('wet-pct').textContent = state.wet <= 0.05 ? '干爽' : state.wet >= 0.85 ? '湿透' : wpct + '%';
   }
+
   $('again-link').addEventListener('click', onReset);
   $('rewash-btn').addEventListener('click', onReset);
   $('pet-btn').addEventListener('click', onPet);
@@ -50,7 +112,7 @@ export function createUI({ state, STEP_NAMES, getStepProgress, getZoneWetAvg, on
       if (navigator.share) { await navigator.share({ title: '小比格洗干净啦', text: '人，谢谢你！' }); return; }
       throw new Error('no share');
     } catch (err) {
-      if (err && err.name === 'AbortError') return; // 用户取消分享，不当失败处理
+      if (err && err.name === 'AbortError') return;
       const a = document.createElement('a');
       a.href = img.src;
       a.download = 'beagle-photo.png';
@@ -58,7 +120,7 @@ export function createUI({ state, STEP_NAMES, getStepProgress, getZoneWetAvg, on
     }
   });
 
-  function hideLoading() { document.getElementById('loading').classList.add('hide');}
+  function hideLoading() { document.getElementById('loading').classList.add('hide'); }
   function showLoadingError(title, sub) {
     const spin = document.querySelector('#loading .spinner');
     if (spin) spin.style.display = 'none';
@@ -66,7 +128,6 @@ export function createUI({ state, STEP_NAMES, getStepProgress, getZoneWetAvg, on
     if (t1) t1.textContent = title;
     document.getElementById('loading-sub').textContent = sub;
   }
-  // 洗完快照弹层：闪光 + 宝丽来照片 + 用时（照片 dataURL 由 main 定格）
   function showPhoto(dataUrl, secs) {
     if (dataUrl) document.getElementById('photo-img').src = dataUrl;
     const flash = document.getElementById('flash');
@@ -106,5 +167,5 @@ export function createUI({ state, STEP_NAMES, getStepProgress, getZoneWetAvg, on
     }
   }
 
-  return { refreshUI, hideLoading, showLoadingError, showPhoto, showWashPanels, showPetPanel, burstHearts};
+  return { refreshUI, hideLoading, showLoadingError, showPhoto, showWashPanels, showPetPanel, burstHearts };
 }

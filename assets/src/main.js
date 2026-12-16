@@ -31,7 +31,7 @@ import { GRID_RES, bindLocalFromHit, worldDirToLocal, isFaceLocal, isBellyLocal,
 
 /* ================= 游戏状态 ================= */
 const state = {
-  step: 1,               // 1 冲洗 / 2 擦干 / 3 吹干
+  step: 1,               // 当前选中的工具：1 冲洗 / 2 擦干 / 3 吹干（支持自由来回切换）
   done: false,
   mode: 'wash',          // 'wash' 洗澡 / 'showcase' 结尾展示 / 'pet' 抚摸
   lying: false,          // 是否正侧躺露肚皮
@@ -39,31 +39,28 @@ const state = {
   petting: false,        // 抚摸模式下是否按住在摸
   washStartAt: 0,        // 本轮洗澡开始时刻（照片上写用时）
   wet: 0,                // 0 干爽 ~ 1 湿透
+  peakWet: 0,            // 冲洗累计达到过的最高全身湿度（切去擦干/吹干再切回时不倒退）
   cleanliness: 0,        // 0 ~ 1
-  scrub: [0, 0, 0, 0],   // 每一步在狗身上的拖动量（模型本地空间距离累计）
-  // 擦干 / 吹干按面累计：正面 / 右侧 / 背面 / 左侧各自擦了多少
+  scrub: [0, 0, 0, 0],   // 每一步在狗身上的独立拖动累计（模型本地空间距离）
+  // 擦干 / 吹干按面累计：正面 / 右侧 / 背面 / 左侧各自擦/吹了多少
   zoneScrub: { 2: { front: 0, right: 0, back: 0, left: 0 }, 3: { front: 0, right: 0, back: 0, left: 0 } },
+  stepDone: { 1: false, 2: false, 3: false },          // 三步各自当前是否已达标
+  stepAutoAdvanced: { 1: false, 2: false, 3: false },  // 仅首次完成某步时自动引导至下一未完成步，避免来回切换时跟玩家抢焦点
   scrubbing: false,
-  wetAvgStart2: 1,       // 进入擦干步时的全身平均湿度（填满为 1）
-  wetAvgStart3: 0.62,    // 进入吹干步时的全身平均湿度（擦干过关点附近）
+  wetAvgStart2: 1,       // 进入擦干步时的参考起始湿度
+  wetAvgStart3: 0.62,    // 进入吹干步时的参考起始湿度
 };
 const STEP_NAMES = { 1: '冲洗', 2: '擦干', 3: '吹干' };
-// 步骤完成门槛（scrub 为模型本地空间距离累计，按 mint 模型尺度标定）
-// clean 门槛不能定太高：爪子底、贴台面处等射线打不到的位置也有污渍，
-// 清洁度实际封顶就在 0.93 附近，旧门槛 0.93 刚好卡在天花板上过不去；
-// scrub1 同理放低——能把泥冲到这个清洁度，拖动量必然早已足够，
-// 它只作防误触的下限，不该成为看不见的拦路条件
+// 三步各自独立累计的门槛（支持自由切换、互不清空进度，且保持泥污/湿度物理一致性）：
+// - 冲洗（step 1）：泥斑冲干净（cleanliness >= 0.88）+ 充分打湿过（peakWet >= 0.45）+ 冲洗量达标
+// - 擦干（step 2）：毛巾擦拭总量 & 至少 3 个面各自擦到位，且当前毛发湿度已被擦到半干线（<= 0.62）
+// - 吹干（step 3）：吹风总量 & 至少 3 个面各自吹到位，且当前毛发湿度已彻底干爽（<= 0.16）
+// 三步同时达标时触发结尾庆祝与宝丽来合影（中途切回冲洗再次弄湿狗身时，湿度实时反映，不会误判干爽过关）。
 const GATE = {
   clean1: 0.88, wet1: 0.45, scrub1: 2.5,
-  clean2: 0.88, scrub2: 3.2,
-  // wet3 必须和下面 ZONE_WET_DONE[3] 同一个数：四个面变绿（每面 ≤0.16）
-  // 时全身平均湿度必然 ≤0.16，过关线若再单独压到 0.08，就会出现
-  // 2026-12-11 实测的“四面全绿、湿度 10%、进度卡 95% 过不去”
-  wet3: 0.16, scrub3: 4.2,
+  scrub2: 2.8, zoneScrub2: 0.35,
+  wet3: 0.16, scrub3: 3.6, zoneScrub3: 0.45,
 };
-// 全身平均湿度的过关线和变绿线用同一个数，不再另设一条更严的隐藏线：
-// 四个面全绿时平均湿度必然已达标，必须立刻过关（擦干同理，旧值 0.56
-// 比变绿线 0.62 严，四面全绿也可能卡住，一并对齐）
 const TOWEL_GATE_AVG = ZONE_WET_DONE[2];
 
 /* ================= 模块组装 ================= */
@@ -79,8 +76,10 @@ const actions = createActions({ state, model, now: () => clock.elapsedTime });
 model.setAnimFinishedHandler(actions.handleAnimFinished);
 const ui = createUI({
   state, STEP_NAMES,
-  getStepProgress: () => stepProgress(),
-  getZoneWetAvg: () => wetness.zoneWetAvg,
+  getStepProgress: (s) => stepProgress(s),
+  isStepDone: (s) => stepGateMet(s),
+  isZoneDone: (s, k) => zoneDoneForStep(s, k),
+  onSelectStep: (s) => selectStep(s),
   onReset: () => resetWash(),
   onPet: () => enterPetMode(),
 });
@@ -144,12 +143,12 @@ function applyScrub(hit, lastLocal) {
     for (let s = 1; s <= steps; s++) {
       const p = lastLocal.clone().lerp(local, s / steps);
       dirt.eraseAt(p, radius, strength);
-      // 喷到哪儿哪儿变湿：范围比去泥大一圈，水会溅开、洇开
-      wetness.modifyAt(p, 0.13, 0.55, 'add', 0);
+      // 喷到哪儿哪儿变湿：范围比去泥大一圈，自由切换模式下也不靠强行 fill(1) 覆盖其他步进度
+      wetness.modifyAt(p, 0.15, 0.62, 'add', 0);
     }
   } else if (state.step === 1) {
     dirt.eraseAt(local, 0.072, 0.38);
-    wetness.modifyAt(local, 0.13, 0.55, 'add', 0);
+    wetness.modifyAt(local, 0.15, 0.62, 'add', 0);
   }
   // 第 2 / 3 步和去泥同一套逐块清除：沿拖动轨迹补点，每点只清一小块、
   // 单次只清掉一部分，同一块湿毛要反复擦 / 吹几下才到位。
@@ -192,52 +191,125 @@ function applyScrub(hit, lastLocal) {
   return local;
 }
 
-/* ================= 步骤推进 ================= */
-// 当前步的硬门槛是否全部满足（checkStepDone 与进度显示共用同一判断，
-// 避免再出现“进度条 100% 了却不给过”的两套口径）
-function stepGateMet() {
-  if (state.step === 1) return state.cleanliness >= GATE.clean1 && state.wet >= GATE.wet1 && state.scrub[1] >= GATE.scrub1;
-  // 擦干：全身平均湿度真擦到过关线以下，且至少 3 个面各自擦到半干线附近
-  if (state.step === 2) return state.wet <= TOWEL_GATE_AVG && wetness.zonesDone(2) >= ZONE_NEED;
-  // 吹干：全身平均湿度真吹到干爽线以下，且至少 3 个面各自吹干
-  if (state.step === 3) return state.wet <= GATE.wet3 && wetness.zonesDone(3) >= ZONE_NEED;
+/* ================= 步骤自由切换与独立进度 ================= */
+const ZONES = ['front', 'right', 'back', 'left'];
+
+// 某一面在指定步骤（2 擦干 / 3 吹干）是否已达标：必须既实际操作过这一面，且该面毛发湿度确实降到门槛下
+function zoneDoneForStep(step, k) {
+  if (step === 2) {
+    return state.zoneScrub[2][k] >= GATE.zoneScrub2 && wetness.zoneWetAvg[k] <= ZONE_WET_DONE[2];
+  }
+  if (step === 3) {
+    return state.zoneScrub[3][k] >= GATE.zoneScrub3 && wetness.zoneWetAvg[k] <= ZONE_WET_DONE[3];
+  }
   return false;
 }
-function stepProgress() {
-  const c = state.cleanliness, w = state.wet;
-  let raw;
-  if (state.step === 1) {
-    raw = Math.min(1, 0.45 * Math.min(1, c / GATE.clean1) + 0.3 * Math.min(1, w / GATE.wet1) + 0.25 * Math.min(1, state.scrub[1] / GATE.scrub1));
-  } else if (state.step === 2) {
-    // 和清洁度一个口径：清掉多少湿气就是多少进度
-    raw = wetness.stepFrac(2, TOWEL_GATE_AVG, state.wetAvgStart2);
-  } else {
-    raw = wetness.stepFrac(3, GATE.wet3, state.wetAvgStart3);
+
+function zonesClearedCount(step) {
+  let n = 0;
+  for (let i = 0; i < ZONES.length; i++) {
+    if (zoneDoneForStep(step, ZONES[i])) n++;
   }
-  // 加权平均会四舍五入出假 100%：任一硬门槛没过，显示最多 99%，
-  // 只有真的能进下一步了才给 100%
-  if (!state.done && !stepGateMet()) return Math.min(raw, 0.99);
+  return n;
+}
+
+// 指定步骤（默认当前步）的硬门槛是否全部满足
+function stepGateMet(step = state.step) {
+  if (step === 1) {
+    return state.cleanliness >= GATE.clean1 && state.peakWet >= GATE.wet1 && state.scrub[1] >= GATE.scrub1;
+  }
+  if (step === 2) {
+    return state.wet <= TOWEL_GATE_AVG && state.scrub[2] >= GATE.scrub2 && zonesClearedCount(2) >= ZONE_NEED;
+  }
+  if (step === 3) {
+    return state.wet <= GATE.wet3 && state.scrub[3] >= GATE.scrub3 && zonesClearedCount(3) >= ZONE_NEED;
+  }
+  return false;
+}
+
+// 每一步各自独立的进度 0~1（切换步骤互不覆盖；若重新冲湿狗身，擦干/吹干会如实反映剩余待干进度）
+function stepProgress(step = state.step) {
+  let raw = 0;
+  if (step === 1) {
+    raw = Math.min(
+      1,
+      0.50 * Math.min(1, state.cleanliness / GATE.clean1) +
+      0.25 * Math.min(1, state.peakWet / GATE.wet1) +
+      0.25 * Math.min(1, state.scrub[1] / GATE.scrub1)
+    );
+  } else if (step === 2) {
+    const scrubFrac = Math.min(1, state.scrub[2] / GATE.scrub2);
+    const zoneFrac = Math.min(1, zonesClearedCount(2) / ZONE_NEED);
+    const workFrac = 0.55 * scrubFrac + 0.45 * zoneFrac;
+    if (state.wet <= TOWEL_GATE_AVG) {
+      raw = workFrac;
+    } else {
+      const refStart = Math.max(state.wetAvgStart2, state.peakWet, 0.85);
+      const wetFrac = THREE.MathUtils.clamp((refStart - state.wet) / Math.max(0.15, refStart - TOWEL_GATE_AVG), 0, 1);
+      raw = workFrac * (0.45 + 0.55 * wetFrac);
+    }
+  } else if (step === 3) {
+    const scrubFrac = Math.min(1, state.scrub[3] / GATE.scrub3);
+    const zoneFrac = Math.min(1, zonesClearedCount(3) / ZONE_NEED);
+    const workFrac = 0.55 * scrubFrac + 0.45 * zoneFrac;
+    if (state.wet <= GATE.wet3) {
+      raw = workFrac;
+    } else {
+      const refStart = Math.max(state.wetAvgStart3, state.peakWet, 0.55);
+      const wetFrac = THREE.MathUtils.clamp((refStart - state.wet) / Math.max(0.15, refStart - GATE.wet3), 0, 1);
+      raw = workFrac * (0.45 + 0.55 * wetFrac);
+    }
+  }
+  // 任一硬门槛没过，显示最多 99%，只有真的达标了才给 100%
+  if (!state.done && !stepGateMet(step)) return Math.min(raw, 0.99);
   return raw;
 }
+
+// 玩家主动点击顶部按钮或系统顺滑引导时切换当前工具步骤，绝不清空其他步累计进度
+function selectStep(targetStep) {
+  if (state.done || state.mode !== 'wash') return;
+  const next = Number(targetStep);
+  if (next !== 1 && next !== 2 && next !== 3) return;
+  if (state.step === next) return;
+  state.step = next;
+  state.scrubbing = false;
+  tools.resetFlow();
+  if (next === 2) {
+    state.wetAvgStart2 = Math.max(state.wet, TOWEL_GATE_AVG + 0.18);
+  } else if (next === 3) {
+    state.wetAvgStart3 = Math.max(state.wet, GATE.wet3 + 0.25);
+    if (state.lying) actions.startGetUp();
+    if (model.currentAnimName !== 'Idle') model.playAnim('Idle', 0.45);
+  }
+  ui.refreshUI();
+}
+
 function checkStepDone() {
   if (state.done) return;
-  if (state.step === 1 && stepGateMet()) {
-    state.step = 2;
-    // 进擦干步时全身都是湿透的：湿度网格填满为 1，
-    // 接下来毛巾要像去泥一样一块一块把湿毛擦到半干
-    state.wet = wetness.fill(1);
-    state.wetAvgStart2 = 1;
-    // 擦干时保持站立（继续 Idle，不播 Sit）：坐姿会让腿壳与身体壳在腹股沟处撑开裂缝
-    ui.refreshUI();
-  } else if (state.step === 2 && stepGateMet()) {
-    state.step = 3;
-    // 吹干步不清网格：毛巾留下的半干原样带进来，吹风机逐块吹到 0
-    state.wetAvgStart3 = state.wet;
-    if (state.lying) actions.startGetUp();
-    model.playAnim('Idle', 0.45); // 回站立
-    ui.refreshUI();
-  } else if (state.step === 3 && stepGateMet()) {
+  const d1 = stepGateMet(1);
+  const d2 = stepGateMet(2);
+  const d3 = stepGateMet(3);
+  state.stepDone[1] = d1;
+  state.stepDone[2] = d2;
+  state.stepDone[3] = d3;
+
+  // 三步全部达标（干净、已充分擦干并彻底吹干）才触发结局庆祝与宝丽来快照
+  if (d1 && d2 && d3) {
     completeGame();
+    return;
+  }
+
+  // 正常游玩体验：某一步首次达标时自动帮玩家切到下一个尚未完成的步骤；
+  // 之后如果玩家主动切回已完成的步骤补洗/玩水，不再强行抢走焦点
+  if (state.step === 1 && d1 && !state.stepAutoAdvanced[1]) {
+    state.stepAutoAdvanced[1] = true;
+    selectStep(!d2 ? 2 : 3);
+  } else if (state.step === 2 && d2 && !state.stepAutoAdvanced[2]) {
+    state.stepAutoAdvanced[2] = true;
+    selectStep(!d3 ? 3 : 1);
+  } else if (state.step === 3 && d3 && !state.stepAutoAdvanced[3]) {
+    state.stepAutoAdvanced[3] = true;
+    selectStep(!d1 ? 1 : 2);
   }
 }
 function completeGame() {
@@ -283,6 +355,7 @@ function takeSnapshot() {
 function resetWash() {
   state.cleanliness = dirt.generate();
   state.wet = wetness.fill(0);
+  state.peakWet = 0;
   state.step = 1; state.done = false; state.mode = 'wash';
   state.lying = false; state.gettingUp = false; state.petting = false;
   gaze.eyeCtl.happyClose = false;
@@ -292,6 +365,8 @@ function resetWash() {
   state.wetAvgStart2 = 1; state.wetAvgStart3 = 0.62;
   state.scrub = [0, 0, 0, 0];
   state.zoneScrub = { 2: { front: 0, right: 0, back: 0, left: 0 }, 3: { front: 0, right: 0, back: 0, left: 0 } };
+  state.stepDone = { 1: false, 2: false, 3: false };
+  state.stepAutoAdvanced = { 1: false, 2: false, 3: false };
   state.washStartAt = performance.now();
   if (model.animActions.SideLie) { model.animActions.SideLie.timeScale = 1; model.animActions.SideLie.paused = false; }
   model.playAnim('Idle', 0.3);
@@ -325,8 +400,8 @@ function animate() {
   input.processPending();
   // 4. 眨眼 + 目光与张嘴下颌角叠加（绝对量，快照在 gaze 内部）
   gaze.update({ now: t, dt, headLead: actions.headLead(t) });
-  // 4.5 第 3 步（吹干）自然风干：即使玩家不吹，也会随时间缓慢风干（约 2 秒推进 1% 吹干进度）
-  if (state.mode === 'wash' && !state.done && state.step === 3) {
+  // 4.5 第 3 步（吹干）自然风干：仅当小狗身上有水分时缓慢自然蒸发
+  if (state.mode === 'wash' && !state.done && state.step === 3 && state.wet > 0.005) {
     airDryAcc += dt;
     if (airDryAcc >= 0.25) {
       const span = Math.max(0.20, state.wetAvgStart3 - GATE.wet3);
@@ -341,17 +416,20 @@ function animate() {
   if ((dirt.dirty || wetness.dirty) && t - lastCleanCheck > 0.2) {
     lastCleanCheck = t;
     if (dirt.dirty) state.cleanliness = dirt.refresh();
-    if (wetness.dirty) state.wet = wetness.refresh();
-    ui.refreshUI();
+    if (wetness.dirty) {
+      state.wet = wetness.refresh();
+      if (state.wet > state.peakWet) state.peakWet = state.wet;
+    }
     checkStepDone();
+    ui.refreshUI();
   }
-  // 6. 工具显隐、水管摆位与落点水花 + 湿毛区域水滴下落（擦干完成后即结束）
+  // 6. 工具显隐、水管摆位与落点水花 + 湿毛区域水滴下落（只要毛还较湿就会自然滴水）
   const toolActive = tools.updateFrame({
     mode: state.mode, done: state.done, step: state.step,
     scrubbing: state.scrubbing, t, dt,
     camera: sceneApi.camera, controlsTarget: sceneApi.controls.target,
   });
-  if (state.mode === 'wash' && !state.done && (state.step === 1 || state.step === 2)) {
+  if (state.mode === 'wash' && !state.done && state.wet > 0.35) {
     tools.updateWetDrips(dt, model.dogMesh, wetness.sampleLocal, state.wet);
   }
   // 7. 毛发 uniforms：飘动只认吹风机真在吹；压伏吹风弱于水流/毛巾
@@ -380,6 +458,7 @@ function animate() {
 /* ================= 诊断钩子（供检查/自动化读状态） ================= */
 window.__beagle = {
   state,
+  selectStep,
   getCleanliness: () => state.cleanliness,
   playAnim: (name, fade) => model.playAnim(name, fade),
   playBark: (count = 1) => { playBark(count); gaze.triggerBark(clock.elapsedTime, count, 0.44); },
@@ -426,7 +505,9 @@ window.__beagleDiag = {
   get dryerFrac() { return wetness.stepFrac(3, GATE.wet3, state.wetAvgStart3); },
   get stepGateMet() { return stepGateMet(); },
   get stepProgress() { return stepProgress(); },
-  get zonesWetDone() { return wetness.zonesDone(state.step === 3 ? 3 : 2); },
+  get stepsProgress() { return { 1: stepProgress(1), 2: stepProgress(2), 3: stepProgress(3) }; },
+  get stepsDone() { return { 1: stepGateMet(1), 2: stepGateMet(2), 3: stepGateMet(3) }; },
+  get zonesWetDone() { return zonesClearedCount(state.step === 3 ? 3 : 2); },
   get activePointerCount() { return input.activePointerCount; },
   get wetHalf() { return WET_HALF; },
   get towelGateAvg() { return TOWEL_GATE_AVG; },

@@ -8,11 +8,6 @@
     <title>洗洗比格犬</title>
     <!-- UI 样式在 assets/style.css，index.html 只留 DOM 壳子 -->
     <link rel="stylesheet" href="./assets/style.css" />
-    <!-- 无构建工具的 ES Modules：importmap 把裸模块名指向本地 Three.js，
-         所有 src 模块统一用标准 import（import * as THREE from 'three'）。
-         为什么放在 assets/ 下：Muse 静态空间只对外提供 index.html 和
-         assets/，模块放 assets/src/ 才能在空间里直接跑；将来推到 GitHub
-         保持同一布局即可，静态托管同样直接可用。 -->
     <script type="importmap">
       {
         "imports": {
@@ -21,9 +16,6 @@
         }
       }
     </script>
-    <!-- 加载提速：模型和全部模块在解析 HTML 时就并行开始下载，不再等
-         main.js → 各模块 → three 一层层串行发现，也不用等脚本全部跑完才
-         去拉 GLB。crossorigin 让 preload 与 GLTFLoader 的 fetch 命中同一份缓存。 -->
     <link rel="preload" href="./assets/beagle.glb" as="fetch" crossorigin />
     <link rel="modulepreload" href="./assets/vendor/three.module.js" />
     <link rel="modulepreload" href="./assets/vendor/addons/loaders/GLTFLoader.js" />
@@ -45,33 +37,141 @@
   </head>
   <body>
     <canvas id="scene"></canvas>
+    <!-- 柔和镜头景深暗角与午后暖阳角落光晕（不拦截任何交互） -->
+    <div id="scene-vignette" aria-hidden="true"></div>
 
-    <!-- 步骤指示 + 本步进度 -->
-    <div id="steps" class="card">
-      <div class="row">
-        <div class="step" id="step-1">
-          <div class="bubble">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.7c3.4 4.1 6.3 7.6 6.3 11a6.3 6.3 0 1 1-12.6 0c0-3.4 2.9-6.9 6.3-11z"/></svg>
-          </div>
-          <div class="name">冲洗</div>
-        </div>
+    <!-- 顶部洗护工具切换栏（支持自由点击切换冲洗 / 擦干 / 吹干，各自独立累计进度） -->
+    <div id="steps" class="card" role="region" aria-label="洗澡步骤与工具切换">
+      <div class="row" role="group" aria-label="切换洗护工具">
+        <button type="button" class="step" id="step-1" data-step="1" aria-pressed="true">
+          <span class="bubble-wrap">
+            <svg class="ring-svg" viewBox="0 0 64 64" aria-hidden="true">
+              <circle class="ring-track" cx="32" cy="32" r="28"></circle>
+              <circle class="ring-fill" id="ring-1" cx="32" cy="32" r="28"></circle>
+            </svg>
+            <span class="bubble">
+              <!-- 立体质感水滴 + 内部折射高光 + 漂浮水珠 -->
+              <svg class="art-icon" viewBox="0 0 36 36" aria-hidden="true">
+                <defs>
+                  <linearGradient id="ico-water-g" x1="10" y1="5" x2="26" y2="31" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#a8ecff"/>
+                    <stop offset="48%" stop-color="#3fb3f5"/>
+                    <stop offset="100%" stop-color="#1778cb"/>
+                  </linearGradient>
+                  <radialGradient id="ico-water-glow" cx="38%" cy="72%" r="48%">
+                    <stop offset="0%" stop-color="#d7f9ff" stop-opacity="0.85"/>
+                    <stop offset="100%" stop-color="#3fb3f5" stop-opacity="0"/>
+                  </radialGradient>
+                  <filter id="ico-sh1" x="-20%" y="-20%" width="140%" height="145%">
+                    <feDropShadow dx="0" dy="2" stdDeviation="1.6" flood-color="#0f5c9e" flood-opacity="0.34"/>
+                  </filter>
+                </defs>
+                <g filter="url(#ico-sh1)">
+                  <path d="M18 4.4C23.2 10.7 28 16.2 28 21.6C28 27.2 23.5 31.6 18 31.6C12.5 31.6 8 27.2 8 21.6C8 16.2 12.8 10.7 18 4.4Z" fill="url(#ico-water-g)"/>
+                  <path d="M18 4.4C23.2 10.7 28 16.2 28 21.6C28 27.2 23.5 31.6 18 31.6C12.5 31.6 8 27.2 8 21.6C8 16.2 12.8 10.7 18 4.4Z" fill="url(#ico-water-glow)"/>
+                  <path d="M14.2 16.5C12.3 18.8 11.7 21.5 12.5 24.1" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity="0.88"/>
+                  <circle cx="15.4" cy="13.2" r="1.45" fill="#ffffff" opacity="0.92"/>
+                  <circle cx="28.8" cy="11.2" r="2.2" fill="#8ee3ff"/>
+                  <circle cx="28.2" cy="10.5" r="0.8" fill="#ffffff"/>
+                </g>
+              </svg>
+            </span>
+            <span class="done-badge" aria-hidden="true">✓</span>
+          </span>
+          <span class="name">冲洗</span>
+          <span class="sub-pct" id="sub-pct-1">0%</span>
+        </button>
+
         <div class="link" id="link-1"></div>
-        <div class="step" id="step-2">
-          <div class="bubble">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 4h14v9.5a4.5 4.5 0 0 1-4.5 4.5h-5A4.5 4.5 0 0 1 5 13.5z"/><path d="M5 8.5c2 1.4 4-1.2 7 0s5-1.4 7 0"/></svg>
-          </div>
-          <div class="name">擦干</div>
-        </div>
+
+        <button type="button" class="step" id="step-2" data-step="2" aria-pressed="false">
+          <span class="bubble-wrap">
+            <svg class="ring-svg" viewBox="0 0 64 64" aria-hidden="true">
+              <circle class="ring-track" cx="32" cy="32" r="28"></circle>
+              <circle class="ring-fill" id="ring-2" cx="32" cy="32" r="28"></circle>
+            </svg>
+            <span class="bubble">
+              <!-- 立体蓬松叠折暖黄毛巾 + 织纹条带 + 柔软折叠阴影 -->
+              <svg class="art-icon" viewBox="0 0 36 36" aria-hidden="true">
+                <defs>
+                  <linearGradient id="ico-towel-back" x1="8" y1="8" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#f2b866"/>
+                    <stop offset="100%" stop-color="#d7893a"/>
+                  </linearGradient>
+                  <linearGradient id="ico-towel-front" x1="7" y1="6" x2="27" y2="27" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#fff4cc"/>
+                    <stop offset="55%" stop-color="#ffd983"/>
+                    <stop offset="100%" stop-color="#f2b254"/>
+                  </linearGradient>
+                  <filter id="ico-sh2" x="-20%" y="-20%" width="140%" height="145%">
+                    <feDropShadow dx="0" dy="2" stdDeviation="1.6" flood-color="#9e5a16" flood-opacity="0.32"/>
+                  </filter>
+                </defs>
+                <g filter="url(#ico-sh2)">
+                  <rect x="8.5" y="13" width="20.5" height="16.5" rx="4.5" fill="url(#ico-towel-back)"/>
+                  <rect x="6.5" y="7.5" width="20.5" height="17.5" rx="4.8" fill="url(#ico-towel-front)"/>
+                  <path d="M8.5 11.2H24.5" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" opacity="0.72"/>
+                  <rect x="6.5" y="18.2" width="20.5" height="3.2" fill="#5ec2b7" opacity="0.88"/>
+                  <path d="M8.5 23.2H24.8" stroke="#c97f2d" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="2 2.4" opacity="0.55"/>
+                  <path d="M10.5 26.8H26.5" stroke="#fff3cf" stroke-width="1.4" stroke-linecap="round" opacity="0.7"/>
+                </g>
+              </svg>
+            </span>
+            <span class="done-badge" aria-hidden="true">✓</span>
+          </span>
+          <span class="name">擦干</span>
+          <span class="sub-pct" id="sub-pct-2">0%</span>
+        </button>
+
         <div class="link" id="link-2"></div>
-        <div class="step" id="step-3">
-          <div class="bubble">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 8h8.5a2.75 2.75 0 1 0-2.75-2.75"/><path d="M2.5 12.5h13.5a2.75 2.75 0 1 1-2.75 2.75"/><path d="M3 16.5h5a2.25 2.25 0 1 1-2.25 2.25"/></svg>
-          </div>
-          <div class="name">吹干</div>
-        </div>
+
+        <button type="button" class="step" id="step-3" data-step="3" aria-pressed="false">
+          <span class="bubble-wrap">
+            <svg class="ring-svg" viewBox="0 0 64 64" aria-hidden="true">
+              <circle class="ring-track" cx="32" cy="32" r="28"></circle>
+              <circle class="ring-fill" id="ring-3" cx="32" cy="32" r="28"></circle>
+            </svg>
+            <span class="bubble">
+              <!-- 立体奶油珊瑚粉吹风机 + 暖风丝带 -->
+              <svg class="art-icon" viewBox="0 0 36 36" aria-hidden="true">
+                <defs>
+                  <linearGradient id="ico-dryer-g" x1="7" y1="8" x2="24" y2="22" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#ffb8ca"/>
+                    <stop offset="52%" stop-color="#ff7a98"/>
+                    <stop offset="100%" stop-color="#df4d72"/>
+                  </linearGradient>
+                  <linearGradient id="ico-wind-g" x1="23" y1="10" x2="33" y2="20" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#ffe599"/>
+                    <stop offset="100%" stop-color="#ff9f5a"/>
+                  </linearGradient>
+                  <filter id="ico-sh3" x="-20%" y="-20%" width="140%" height="145%">
+                    <feDropShadow dx="0" dy="2" stdDeviation="1.6" flood-color="#9e2a4b" flood-opacity="0.32"/>
+                  </filter>
+                </defs>
+                <g filter="url(#ico-sh3)">
+                  <path d="M13 19.5L10.6 29.2C10.3 30.3 11.1 31.3 12.2 31.3H14.6C15.5 31.3 16.2 30.7 16.4 29.8L18.2 20.5Z" fill="#fff6f8"/>
+                  <path d="M12.2 19.8L10.6 29.2C10.5 29.8 10.7 30.3 11.1 30.7" stroke="#f2ccd6" stroke-width="1.3" stroke-linecap="round"/>
+                  <path d="M13.5 9.2C9.5 9.2 6.5 12 6.5 15.6C6.5 19.2 9.5 21.8 13.5 21.8L22.5 20.1V10.9L13.5 9.2Z" fill="url(#ico-dryer-g)"/>
+                  <rect x="22" y="11.2" width="3.2" height="8.6" rx="1.2" fill="#fff7f9"/>
+                  <path d="M10.4 13.1C12.2 11.8 15.8 11.7 19.5 12.4" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity="0.72"/>
+                  <circle cx="11.5" cy="15.8" r="2.2" fill="#b8385a" opacity="0.45"/>
+                  <path d="M27.2 12.2C29.4 12.2 30.8 11.2 32.4 12" stroke="url(#ico-wind-g)" stroke-width="2" stroke-linecap="round" fill="none"/>
+                  <path d="M27.4 15.7C29.8 15.7 31.2 16.6 33.2 15.5" stroke="url(#ico-wind-g)" stroke-width="2" stroke-linecap="round" fill="none"/>
+                  <path d="M27.2 19.1C29.2 19.1 30.3 20.1 31.8 19.4" stroke="url(#ico-wind-g)" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+                </g>
+              </svg>
+            </span>
+            <span class="done-badge" aria-hidden="true">✓</span>
+          </span>
+          <span class="name">吹干</span>
+          <span class="sub-pct" id="sub-pct-3">0%</span>
+        </button>
       </div>
       <div id="stepbar-wrap">
-        <div class="bar-label"><span id="stepbar-name">冲洗</span><b id="stepbar-pct">0%</b></div>
+        <div class="bar-label">
+          <span id="stepbar-name">冲洗</span>
+          <span class="bar-meta"><span id="stepbar-hint">点击上方图标可随时切换</span><b id="stepbar-pct">0%</b></span>
+        </div>
         <div class="bar"><i id="stepbar-fill"></i></div>
       </div>
     </div>
@@ -79,10 +179,10 @@
     <!-- 底部面板：四个面的参考进度 + 清洁度 / 湿度 -->
     <div id="panel" class="card">
       <div id="zones" style="display:none">
-        <span class="zone-chip" data-zone="front">正面</span>
-        <span class="zone-chip" data-zone="right">右侧</span>
-        <span class="zone-chip" data-zone="back">背面</span>
-        <span class="zone-chip" data-zone="left">左侧</span>
+        <span class="zone-chip" data-zone="front"><i></i>正面</span>
+        <span class="zone-chip" data-zone="right"><i></i>右侧</span>
+        <span class="zone-chip" data-zone="back"><i></i>背面</span>
+        <span class="zone-chip" data-zone="left"><i></i>左侧</span>
       </div>
       <div class="meters">
         <div>
@@ -116,7 +216,7 @@
 
     <!-- 抚摸模式面板 -->
     <div id="pet-panel" class="card">
-      <p>摸摸小比格</p>
+      <p>摸摸小比格 · 挠肚皮会侧躺翻肚皮哦</p>
       <button id="rewash-btn" type="button">重新洗澡</button>
     </div>
 
@@ -125,14 +225,10 @@
     <!-- 加载层 -->
     <div id="loading">
       <div class="spinner"></div>
-      <div class="t1">正在接小比格过来洗澡…</div>
-      <div class="t2" id="loading-sub">加载 3D 模型中，马上就好</div>
+      <div class="t1">正在接小比格来后花园洗澡…</div>
+      <div class="t2" id="loading-sub">加载 3D 模型与公园场景中，马上就好</div>
     </div>
     <script>
-      // 入口：动态 import 主模块。模块内部全是标准 ES Module 静态 import，
-      // 这里不用 <script type="module" src> 是因为 Muse 私有渲染不接受
-      // 本地 module script；动态 import 在空间和普通静态托管下都能跑，
-      // importmap 对动态 import 同样生效。
       import('./assets/src/main.js').catch((err) => {
         console.error(err);
         var sub = document.getElementById('loading-sub');
