@@ -40,6 +40,8 @@ const rawAudioBytes = new Map();     // key -> Promise<ArrayBuffer|null>
 const decodedSamples = new Map();    // key -> { buffer, slices, gain }
 let prefetchStarted = false;
 let decodeTriggered = false;
+let anyBarkReadyResolve = null;
+let anyBarkReadyPromise = new Promise((resolve) => { anyBarkReadyResolve = resolve; });
 let lastBarkKey = '';
 let cSliceIdx = 0;
 
@@ -166,6 +168,11 @@ function decodeAllRealAudio() {
         ? extractSecondHowlSlice(buf)
         : extractVoiceSlices(buf, !!spec.splitMulti);
       decodedSamples.set(spec.key, { buffer: buf, slices, gain: spec.gain });
+      if (spec.key !== 'howl' && anyBarkReadyResolve) {
+        const res = anyBarkReadyResolve;
+        anyBarkReadyResolve = null;
+        res(true);
+      }
     }).catch(() => {});
   }
 }
@@ -506,6 +513,24 @@ function playRealBarkBuffer(startTime, pitchBias = 1.0, volScale = 1.0) {
   return true;
 }
 
+function hasAnyRealBark() {
+  for (const spec of REAL_BARK_SPECS) {
+    if (decodedSamples.has(spec.key)) return true;
+  }
+  return false;
+}
+
+function scheduleRealBarks(c, count) {
+  if (!c || muted || sfxMuted) return;
+  const n = Math.max(1, Math.min(3, count | 0));
+  const base = c.currentTime + 0.015;
+  for (let i = 0; i < n; i++) {
+    const pitch = i === 0 ? 1.0 : 1.05 + i * 0.025;
+    const volScale = i === 0 ? 0.92 : 0.84;
+    playRealBarkBuffer(base + i * 0.34, pitch, volScale);
+  }
+}
+
 export function playBark(count = 1) {
   if (muted || sfxMuted) return;
   const c = ensureContext();
@@ -514,15 +539,19 @@ export function playBark(count = 1) {
   if (c.state === 'suspended') {
     c.resume().catch(() => {});
   }
-  const n = Math.max(1, Math.min(3, count | 0));
-  const base = c.currentTime + 0.015;
-  for (let i = 0; i < n; i++) {
-    const pitch = i === 0 ? 1.0 : 1.05 + i * 0.025;
-    const volScale = i === 0 ? 0.92 : 0.84;
-    if (!playRealBarkBuffer(base + i * 0.34, pitch, volScale)) {
-      triggerSingleBark(base + i * 0.36, pitch, 0.58 * volScale);
-    }
+  if (hasAnyRealBark()) {
+    scheduleRealBarks(c, count);
+    return;
   }
+  // 首次触摸时真实录音可能尚在异步解码（通常仅需 10~30ms）：
+  // 等待首条真狗录音解码就绪后立即播放，绝不再回退播放早期电子合成音！
+  const firedAt = performance.now();
+  anyBarkReadyPromise.then(() => {
+    if (performance.now() - firedAt > 1200) return;
+    if (!ctx || muted || sfxMuted || !hasAnyRealBark()) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    scheduleRealBarks(ctx, count);
+  });
 }
 
 /* ================= 洗完澡庆祝：比格犬悠长仰天长啸“嗷呜呜呜~” ================= */

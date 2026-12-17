@@ -269,6 +269,8 @@ const rawAudioBytes = new Map();
 const decodedSamples = new Map();
 let prefetchStarted = false;
 let decodeTriggered = false;
+let anyBarkReadyResolve = null;
+let anyBarkReadyPromise = new Promise((resolve) => { anyBarkReadyResolve = resolve; });
 let lastBarkKey = '';
 let cSliceIdx = 0;
 function extractVoiceSlices(buf, splitMulti) {
@@ -390,6 +392,11 @@ const slices = spec.key === 'howl'
 ? extractSecondHowlSlice(buf)
 : extractVoiceSlices(buf, !!spec.splitMulti);
 decodedSamples.set(spec.key, { buffer: buf, slices, gain: spec.gain });
+if (spec.key !== 'howl' && anyBarkReadyResolve) {
+const res = anyBarkReadyResolve;
+anyBarkReadyResolve = null;
+res(true);
+}
 }).catch(() => {});
 }
 }
@@ -672,6 +679,22 @@ g.connect(sfxGain);
 src.start(t0, sl.start, sl.dur + 0.01);
 return true;
 }
+function hasAnyRealBark() {
+for (const spec of REAL_BARK_SPECS) {
+if (decodedSamples.has(spec.key)) return true;
+}
+return false;
+}
+function scheduleRealBarks(c, count) {
+if (!c || muted || sfxMuted) return;
+const n = Math.max(1, Math.min(3, count | 0));
+const base = c.currentTime + 0.015;
+for (let i = 0; i < n; i++) {
+const pitch = i === 0 ? 1.0 : 1.05 + i * 0.025;
+const volScale = i === 0 ? 0.92 : 0.84;
+playRealBarkBuffer(base + i * 0.34, pitch, volScale);
+}
+}
 function playBark(count = 1) {
 if (muted || sfxMuted) return;
 const c = ensureContext();
@@ -680,15 +703,17 @@ ensureDecodedSamples();
 if (c.state === 'suspended') {
 c.resume().catch(() => {});
 }
-const n = Math.max(1, Math.min(3, count | 0));
-const base = c.currentTime + 0.015;
-for (let i = 0; i < n; i++) {
-const pitch = i === 0 ? 1.0 : 1.05 + i * 0.025;
-const volScale = i === 0 ? 0.92 : 0.84;
-if (!playRealBarkBuffer(base + i * 0.34, pitch, volScale)) {
-triggerSingleBark(base + i * 0.36, pitch, 0.58 * volScale);
+if (hasAnyRealBark()) {
+scheduleRealBarks(c, count);
+return;
 }
-}
+const firedAt = performance.now();
+anyBarkReadyPromise.then(() => {
+if (performance.now() - firedAt > 1200) return;
+if (!ctx || muted || sfxMuted || !hasAnyRealBark()) return;
+if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+scheduleRealBarks(ctx, count);
+});
 }
 function playHowlBufferNow(entry) {
 if (!ctx || !sfxGain || muted || sfxMuted) return;
@@ -4705,11 +4730,12 @@ eyeCtl.faceCloseUntil = Math.max(eyeCtl.faceCloseUntil, now + 0.12);
 }
 eyeCtl.faceHold = next;
 }
-function reactFace(now) {
+function reactFace(now, { allowBark = true } = {}) {
 eyeCtl.faceHold = true;
 const lyingNow = state.lying || state.gettingUp;
 eyeCtl.faceCloseUntil = Math.max(eyeCtl.faceCloseUntil, now + (lyingNow ? 0.65 : 0.38));
-if (now - lastFaceBarkAt < 0.42) return false;
+if (!allowBark) return false;
+if (now - lastFaceBarkAt < 1.8) return false;
 lastFaceBarkAt = now;
 playBark(1);
 triggerBark(now, 1, 0.34);
@@ -5549,6 +5575,7 @@ window.addEventListener('resize', () => sceneApi.resize());
 const BELLY_LIE_HOLD_SEC = 1.0;
 let isHittingDog = false;
 let isTouchingFace = false;
+let faceBarkedInGesture = false;
 let isTouchingBelly = false;
 let bellyHoldSec = 0;
 let bellyMissSec = 0;
@@ -5572,6 +5599,7 @@ isTouchingBelly = false;
 }
 function releaseTouchTargets(nowT) {
 releaseFaceHoldOnly(nowT);
+faceBarkedInGesture = false;
 bellyHoldSec = 0;
 bellyMissSec = 0;
 }
@@ -5581,7 +5609,13 @@ const onBelly = !onFace && isBellyLocal(local);
 if (onFace) {
 if (!isTouchingFace) {
 isTouchingFace = true;
+if (!faceBarkedInGesture) {
+faceBarkedInGesture = true;
 handleFaceTouch(nowT);
+} else {
+gaze.setFaceHold(true, nowT);
+dynamics.sustainHappyTail(nowT);
+}
 } else {
 gaze.setFaceHold(true, nowT);
 dynamics.sustainHappyTail(nowT);
@@ -6062,8 +6096,13 @@ get restPoseBones() { return Array.from(model.restPose.keys()); },
 };
 function startModelLoad() {
 ui.setLoadingProgress(15, '正在接小比格来后花园洗澡…', '已就绪，开始下载小比格模型');
+let audioPrefetched = false;
 model.load((pct, title, sub) => {
 ui.setLoadingProgress(pct, title, sub);
+if (!audioPrefetched && pct >= 84) {
+audioPrefetched = true;
+prefetchAudioAssets();
+}
 }).then(() => {
 state.washStartAt = performance.now();
 state.cleanliness = dirt.cleanliness;

@@ -125,12 +125,13 @@ const input = createInput({
 window.addEventListener('resize', () => sceneApi.resize());
 
 /* ================= 命中业务：抚摸 / 洗澡 ================= */
-// 碰脸与碰肚皮持续态：
-// 1) 交互点刚落到脸上时叫一声+张嘴一次+闭眼；只要一直停在脸上就持续保持闭眼且不再重复叫；离开脸部或松手后睁眼。
-// 2) 交互点停留在或轻扫在右侧整块白色肚皮区域内累计满 1.5 秒即触发侧躺（轻微滑出边缘有短瞬宽容，避免来回轻扫时误清空计时）。
+// 碰脸与碰右侧身子持续态：
+// 1) 同一次按住拖动期间，交互点首次碰到头部时叫一声+张嘴一次+闭眼；手指不松开来回擦洗（哪怕滑出头部边缘再扫回头部）均不再重复叫，仅在回到脸部时保持闭眼；松手后再次触摸才重新允许叫声。
+// 2) 交互点停留在或轻扫在右侧身子区域内累计满 1.0 秒即触发侧躺（轻微滑出边缘有短瞬宽容）。
 const BELLY_LIE_HOLD_SEC = 1.0;
 let isHittingDog = false;
 let isTouchingFace = false;
+let faceBarkedInGesture = false;
 let isTouchingBelly = false;
 let bellyHoldSec = 0;
 let bellyMissSec = 0;
@@ -148,7 +149,7 @@ function handleBellyTouch(nowT) {
   if (state.lying || state.gettingUp) dynamics.cancelHappyTail();
 }
 
-// 仅离开狗身/空白处时立刻解除闭眼与当前肚皮命中标记，保留 bellyHoldSec 由主循环宽容窗平滑处理
+// 仅离开狗身/空白处时立刻解除闭眼与当前肚皮命中标记，保留 faceBarkedInGesture 与 bellyHoldSec 供同一次手势延续
 function releaseFaceHoldOnly(nowT) {
   if (isTouchingFace) {
     isTouchingFace = false;
@@ -159,6 +160,7 @@ function releaseFaceHoldOnly(nowT) {
 
 function releaseTouchTargets(nowT) {
   releaseFaceHoldOnly(nowT);
+  faceBarkedInGesture = false;
   bellyHoldSec = 0;
   bellyMissSec = 0;
 }
@@ -170,7 +172,13 @@ function updateBodyTouchState(local, nowT) {
   if (onFace) {
     if (!isTouchingFace) {
       isTouchingFace = true;
-      handleFaceTouch(nowT);
+      if (!faceBarkedInGesture) {
+        faceBarkedInGesture = true;
+        handleFaceTouch(nowT);
+      } else {
+        gaze.setFaceHold(true, nowT);
+        dynamics.sustainHappyTail(nowT);
+      }
     } else {
       gaze.setFaceHold(true, nowT);
       dynamics.sustainHappyTail(nowT);
@@ -726,8 +734,14 @@ window.__beagleDiag = {
 /* ================= 启动 ================= */
 function startModelLoad() {
   ui.setLoadingProgress(15, '正在接小比格来后花园洗澡…', '已就绪，开始下载小比格模型');
+  let audioPrefetched = false;
   model.load((pct, title, sub) => {
     ui.setLoadingProgress(pct, title, sub);
+    // 模型字节一下载完（进入本地解析/编译阶段）就提前并发拉取真实狗叫 MP3，确保开局首触即可出真狗声
+    if (!audioPrefetched && pct >= 84) {
+      audioPrefetched = true;
+      prefetchAudioAssets();
+    }
   }).then(() => {
     state.washStartAt = performance.now();
     state.cleanliness = dirt.cleanliness;

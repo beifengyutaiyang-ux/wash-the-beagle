@@ -137,12 +137,13 @@ export function createGaze({ state, camera, model}) {
     }
     eyeCtl.faceHold = next;
   }
-  // 刚碰到脸那一次的反馈：张嘴叫一声 + 轻点头/躺姿抬头 + 闭眼（仅进入瞬间触发叫声，持续停留在脸上不重复叫）
-  function reactFace(now) {
+  // 刚碰到脸那一次的反馈：张嘴叫一声 + 轻点头/躺姿抬头 + 闭眼（仅首次进入触发叫声，且冷却期内绝不重复叫）
+  function reactFace(now, { allowBark = true } = {}) {
     eyeCtl.faceHold = true;
     const lyingNow = state.lying || state.gettingUp;
     eyeCtl.faceCloseUntil = Math.max(eyeCtl.faceCloseUntil, now + (lyingNow ? 0.65 : 0.38));
-    if (now - lastFaceBarkAt < 0.42) return false;
+    if (!allowBark) return false;
+    if (now - lastFaceBarkAt < 1.8) return false;
     lastFaceBarkAt = now;
     playBark(1);
     triggerBark(now, 1, 0.34);
